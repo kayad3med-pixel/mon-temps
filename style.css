@@ -201,3 +201,10 @@ dialog select{display:block;width:100%;margin-top:6px;min-height:56px;padding:0 
 .dlg-buttons.col{flex-direction:column}
 .dlg-buttons.col .btn{flex:none;width:100%}
 .dlg-buttons.col #msg-alt{order:0}.dlg-buttons.col #msg-yes{order:1}.dlg-buttons.col #msg-no{order:2}
+
+.est-txt{display:block;font-size:.82rem;color:var(--muted);margin-top:2px}
+.est-bar{display:block;height:6px;border-radius:3px;background:var(--surface2);margin:6px 0 2px;overflow:hidden}
+.est-bar i{display:block;height:100%;border-radius:3px;background:var(--accent)}
+.est-bar i.full{background:var(--short)}
+.est-total{margin:12px 4px 0;color:var(--muted);font-size:.9rem;text-align:center}
+.timer-est{text-align:center;margin:0 0 4px;color:var(--accent);font-weight:700}

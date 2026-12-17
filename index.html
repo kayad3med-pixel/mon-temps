@@ -31,6 +31,7 @@
     <div id="nudge" class="nudge" hidden><span>💾 Pense à sauvegarder tes données.</span><button id="nudge-go" class="btn primary">Sauvegarder</button><button id="nudge-x" class="icon-x" aria-label="Masquer">✕</button></div>
     <div id="chips" class="chips" role="tablist" aria-label="Profils"></div>
     <ul id="task-list" class="tasks"></ul>
+    <p id="est-total" class="est-total" hidden></p>
     <p id="today-empty" class="empty" hidden>Aucune tâche pour aujourd’hui.<br>Touche le bouton <strong>+</strong> pour en ajouter une.</p>
     <button id="btn-add" class="fab" aria-label="Ajouter une tâche">+</button>
   </section>
@@ -44,6 +45,7 @@
     <div id="timer-active" hidden>
       <p id="phase-label" class="phase"></p>
       <p id="timer-task" class="timer-task"></p>
+      <p id="timer-est" class="timer-est" hidden></p>
       <div class="ring-wrap">
         <svg viewBox="0 0 200 200" class="ring" aria-hidden="true">
           <circle cx="100" cy="100" r="90" class="ring-bg"/>
@@ -96,6 +98,9 @@
     </label>
     <label>Heure
       <input id="f-time" type="time" required>
+    </label>
+    <label>Durée estimée
+      <select id="f-est"></select>
     </label>
     <label>Répéter
       <select id="f-repeat">

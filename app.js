@@ -3,6 +3,7 @@
    Tout est stocké sur l'appareil (localStorage). Aucun serveur, aucune clé. */
 
 const KEY = 'montemps.v1';
+const VERSION = '2.3';
 const PHASE_NAME = { work: 'Travail', short: 'Pause', long: 'Grande pause' };
 const CIRC = 2 * Math.PI * 90;
 const $ = (s) => document.querySelector(s);
@@ -46,6 +47,12 @@ const DAYF = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dima
 const wdIndex = (d) => (d.getDay() + 6) % 7;                    // lundi = 0
 function repeatKind(days) { const k = days.join(); return k === '0,1,2,3,4,5,6' ? 'daily' : k === '0,1,2,3,4' ? 'weekdays' : 'custom'; }
 function repeatText(days) { const k = repeatKind(days); return k === 'daily' ? 'Tous les jours' : k === 'weekdays' ? 'Lun–Ven' : days.map((d) => DAYL[d]).join(', '); }
+const taskOf = (id) => db.tasks.find((x) => x.id === id);
+const workMin = (task) => (profById(task.profile) || activeP()).work;
+function addSpent(taskId, sec, session) {          // temps réellement passé sur la tâche
+  const t = taskId && taskOf(taskId); if (!t) return;
+  t.spent = (t.spent || 0) + sec; if (session) t.sess = (t.sess || 0) + 1;
+}
 const mkProfile = (name, emoji, w, s, l) => ({ id: uid(), name, emoji, work: w, short: s, long: l });
 const profById = (id) => S().profiles.find((p) => p.id === id) || S().profiles[0];
 const activeP = () => profById(S().active);
@@ -73,7 +80,7 @@ function ensureRecurring() {
     if (r.last === t || !r.days.includes(wd)) return;
     r.last = t; ch = true;
     if (!db.tasks.some((x) => x.rid === r.id && x.date === t))
-      db.tasks.push({ id: uid(), title: r.title, time: r.time, done: false, date: t, created: Date.now(), profile: r.profile, nid: ++db.nid, rid: r.id });
+      db.tasks.push({ id: uid(), title: r.title, time: r.time, done: false, date: t, created: Date.now(), profile: r.profile, nid: ++db.nid, rid: r.id, est: r.est || 0 });
   });
   return ch;
 }
@@ -100,6 +107,7 @@ function row(label, control, sub) {
   if (sub) l.append(el('small', '', sub));
   r.append(l); if (control) r.append(control); return r;
 }
+const fmtMin = (m) => (m >= 60 ? Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + pad(m % 60) : '') : m + ' min');
 const fmtGoal = (m) => (m >= 60 ? (m / 60) + ' h' : m + ' min');
 
 /* ---------- Thème ---------- */
@@ -312,6 +320,12 @@ function renderToday() {
     main.setAttribute('aria-label', 'Lancer le minuteur : ' + task.title);
     const rr = task.rid && db.recur.find((x) => x.id === task.rid);
     main.append(el('span', 'task-time', task.time + (task.rid ? ' · 🔁' + (rr ? ' ' + repeatText(rr.days) : '') : '')), el('span', 'task-title', task.title));
+    if (task.est) {
+      const sess = task.sess || 0, left = Math.max(0, task.est - sess) * workMin(task);
+      const bar = el('span', 'est-bar'); const fill = el('i'); fill.style.width = Math.min(100, Math.round(sess / task.est * 100)) + '%';
+      if (sess >= task.est) fill.className = 'full'; bar.append(fill);
+      main.append(el('span', 'est-txt', '🍅 ' + sess + '/' + task.est + (sess >= task.est ? ' · estimation atteinte ✓' : ' · reste ~' + fmtMin(left))), bar);
+    }
     main.onclick = () => startFromTask(task);
     const ed = el('button', 'mini'); ed.innerHTML = ICON.edit; ed.setAttribute('aria-label', 'Modifier');
     ed.onclick = () => openTaskForm(task);
@@ -326,6 +340,9 @@ function renderToday() {
     };
     li.append(chk, main, ed, del); ul.append(li);
   });
+  const todo = list.filter((x) => !x.done && x.est);
+  const eb = $('#est-total'); eb.hidden = !todo.length;
+  if (todo.length) { const left = todo.reduce((a, x) => a + Math.max(0, x.est - (x.sess || 0)) * workMin(x), 0); eb.textContent = left ? '⏳ Il reste environ ' + fmtMin(left) + ' de concentration pour tes tâches estimées' : '✅ Estimations atteintes : pense à cocher tes tâches'; }
   $('#today-empty').hidden = list.length > 0;
   const done = list.filter((x) => x.done).length;
   const d = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -346,8 +363,15 @@ $('#f-repeat').onchange = () => {
   const v = $('#f-repeat').value; $('#f-days').hidden = v !== 'custom';
   if (v === 'custom') { if (!fDays.size) fDays.add(wdIndex(new Date())); drawDays(); }
 };
+function drawEst(workM, value) {
+  const sel = $('#f-est'); sel.textContent = '';
+  const o0 = el('option', '', 'Aucune'); o0.value = '0'; sel.append(o0);
+  for (let n = 1; n <= 8; n++) { const o = el('option', '', n + ' session' + (n > 1 ? 's' : '') + ' · ' + fmtMin(n * workM)); o.value = String(n); sel.append(o); }
+  sel.value = String(value || 0);
+}
 function openTaskForm(task) {
   editingId = task ? task.id : null;
+  drawEst(task ? workMin(task) : activeP().work, task ? task.est : 0);
   const r = task && task.rid && db.recur.find((x) => x.id === task.rid);
   fDays = new Set(r ? r.days : []);
   $('#f-repeat').value = r ? repeatKind(r.days) : 'none'; $('#f-repeat').onchange();
@@ -363,32 +387,32 @@ $('#form-task').onsubmit = async (e) => {
   e.preventDefault();
   const title = $('#f-title').value.trim(); const time = $('#f-time').value;
   if (!title || !time) return;
-  const kind = $('#f-repeat').value;
+  const est = +$('#f-est').value || 0; const kind = $('#f-repeat').value;
   const days = kind === 'daily' ? [0, 1, 2, 3, 4, 5, 6] : kind === 'weekdays' ? [0, 1, 2, 3, 4] : kind === 'custom' ? [...fDays].sort() : [];
   if (kind === 'custom' && !days.length) { await ask('Choisis au moins un jour', 'Touche les lettres pour choisir les jours de répétition.', 'OK'); return; }
   let note = null;
   if (editingId) {
     const t = db.tasks.find((x) => x.id === editingId);
     if (t) {
-      t.title = title; t.time = time; if (db.timer && db.timer.taskId === t.id) db.timer.title = title;
+      t.title = title; t.time = time; t.est = est; if (db.timer && db.timer.taskId === t.id) db.timer.title = title;
       const r = t.rid && db.recur.find((x) => x.id === t.rid);
       if (r && !days.length) { db.recur = db.recur.filter((x) => x !== r); delete t.rid; }       // répétition arrêtée
-      else if (r) Object.assign(r, { title, time, days });                                        // modifie toute la série
-      else if (days.length) { const nr = mkRecur(title, time, t.profile, days); t.rid = nr.id; nr.last = today(); }
+      else if (r) Object.assign(r, { title, time, days, est });                                        // modifie toute la série
+      else if (days.length) { const nr = mkRecur(title, time, t.profile, days, est); t.rid = nr.id; nr.last = today(); }
     }
   } else if (days.length) {
-    const r = mkRecur(title, time, S().active, days);
+    const r = mkRecur(title, time, S().active, days, est);
     if (days.includes(wdIndex(new Date()))) {
-      r.last = today(); db.tasks.push({ id: uid(), title, time, done: false, date: today(), created: Date.now(), profile: S().active, nid: ++db.nid, rid: r.id });
+      r.last = today(); db.tasks.push({ id: uid(), title, time, done: false, date: today(), created: Date.now(), profile: S().active, nid: ++db.nid, rid: r.id, est });
     } else note = 'Première occurrence : ' + DAYF[days.find((d) => d > wdIndex(new Date())) ?? days[0]] + ' à ' + time + '.';
   } else {
-    db.tasks.push({ id: uid(), title, time, done: false, date: today(), created: Date.now(), profile: S().active, nid: ++db.nid });
+    db.tasks.push({ id: uid(), title, time, done: false, date: today(), created: Date.now(), profile: S().active, nid: ++db.nid, est });
   }
   save(); $('#dlg-task').close(); renderToday(); syncReminders();
   if (note) ask('Tâche répétée créée 🔁', note, 'OK');
 };
-function mkRecur(title, time, profile, days) {
-  const r = { id: uid(), title, time, profile, days, last: '', created: Date.now() }; db.recur.push(r); return r;
+function mkRecur(title, time, profile, days, est) {
+  const r = { id: uid(), title, time, profile, days, est: est || 0, last: '', created: Date.now() }; db.recur.push(r); return r;
 }
 
 /* ---------- Profils ---------- */
@@ -476,7 +500,7 @@ async function startFromTask(task) {
 function logFocus(t) {
   if (t.phase !== 'work' || t.status === 'ready') return;
   const sec = Math.round((t.total - remaining(t)) / 1000);
-  if (sec >= 10) db.log.push({ t: now(), sec, task: t.title });
+  if (sec >= 10) { db.log.push({ t: now(), sec, task: t.title }); addSpent(t.taskId, sec, false); }
 }
 function pauseTimer() { const t = db.timer; t.remaining = remaining(t); t.status = 'paused'; save(); cancelEnd(); renderTimer(); }
 function resumeTimer() { const t = db.timer; audio(); t.endAt = now() + t.remaining; t.status = 'running'; save(); scheduleEnd(); renderTimer(); }
@@ -500,7 +524,12 @@ function completePhase() {
   const t = db.timer; if (!t || alerting) return;
   const wasWork = t.phase === 'work';
   const [ntitle, nbody] = phaseTexts(t, t.phase);
-  if (wasWork) { db.log.push({ t: t.endAt, sec: Math.round(t.total / 1000), task: t.title }); t.cycle++; }
+  let reached = false;
+  if (wasWork) {
+    db.log.push({ t: t.endAt, sec: Math.round(t.total / 1000), task: t.title }); t.cycle++;
+    addSpent(t.taskId, Math.round(t.total / 1000), true);
+    const tk = t.taskId && taskOf(t.taskId); reached = !!(tk && tk.est && tk.sess >= tk.est);
+  }
   const next = wasWork ? (t.cycle % 4 === 0 ? 'long' : 'short') : 'work';
   Object.assign(t, { phase: next, status: 'ready', total: t.durs[next], remaining: t.durs[next], endAt: 0 });
   save(); wakeLock(false); renderTimer(); renderStats(); renderGoal();
@@ -511,6 +540,7 @@ function completePhase() {
   if (wasWork) {
     title = 'Session terminée 🎉';
     text = next === 'long' ? 'Bravo, 4 sessions de suite ! Prends une grande pause de ' + lg + ' minutes.' : 'Bien joué ! Prends une pause de ' + sh + ' minutes.';
+    if (reached) text += ' ✅ Estimation atteinte : tu peux cocher la tâche !';
     yes = 'Lancer la pause (' + (next === 'long' ? lg : sh) + ' min)';
   } else {
     title = 'Pause terminée ⏰'; text = 'C’est reparti ! Une nouvelle session de ' + wk + ' minutes t’attend.'; yes = 'Lancer le travail';
@@ -534,6 +564,8 @@ function renderTimer() {
   $('#timer-active').style.setProperty('--phase', cs);
   $('#phase-label').textContent = PHASE_NAME[t.phase];
   $('#timer-task').textContent = t.title;
+  const tk = t.taskId && taskOf(t.taskId), te = $('#timer-est'); te.hidden = !(tk && tk.est);
+  if (tk && tk.est) te.textContent = t.phase === 'work' ? '🍅 Session ' + Math.min(tk.est, (tk.sess || 0) + 1) + ' sur ' + tk.est : '🍅 ' + (tk.sess || 0) + ' sur ' + tk.est + ' sessions terminées';
   $('#time-left').textContent = fmt(rem);
   $('#time-hint').textContent = t.status === 'paused' ? 'En pause' : t.status === 'ready' ? 'Prêt' : '';
   $('#ring-fg').style.strokeDashoffset = String(CIRC * (1 - (t.total - rem) / t.total));
@@ -635,9 +667,10 @@ function cleanBackup(j) {
     work: clampN(p.work, 1, 180), short: clampN(p.short, 1, 60), long: clampN(p.long, 1, 90) }));
   if (!profiles.length) return null;
   const tasks = d.tasks.filter((t) => t && typeof t.title === 'string' && /^\d\d:\d\d$/.test(t.time || '') && /^\d{4}-\d\d-\d\d$/.test(t.date || ''))
-    .map((t) => ({ id: str(t.id, 40) || uid(), title: str(t.title, 80), time: t.time, done: !!t.done, date: t.date, created: +t.created || Date.now(), profile: str(t.profile, 40), rid: t.rid ? str(t.rid, 40) : undefined }));
+    .map((t) => ({ id: str(t.id, 40) || uid(), title: str(t.title, 80), time: t.time, done: !!t.done, date: t.date, created: +t.created || Date.now(), profile: str(t.profile, 40), rid: t.rid ? str(t.rid, 40) : undefined,
+      est: clampN(t.est || 0, 0, 8), sess: Math.max(0, Math.round(+t.sess || 0)), spent: Math.max(0, Math.round(+t.spent || 0)) }));
   const recur = (Array.isArray(d.recur) ? d.recur : []).filter((r) => r && r.id && typeof r.title === 'string' && /^\d\d:\d\d$/.test(r.time || '') && Array.isArray(r.days))
-    .map((r) => ({ id: str(r.id, 40), title: str(r.title, 80), time: r.time, profile: str(r.profile, 40), days: [...new Set(r.days.map(Number).filter((n) => n >= 0 && n <= 6))].sort(), last: /^\d{4}-\d\d-\d\d$/.test(r.last || '') ? r.last : '', created: +r.created || Date.now() }))
+    .map((r) => ({ id: str(r.id, 40), title: str(r.title, 80), time: r.time, profile: str(r.profile, 40), days: [...new Set(r.days.map(Number).filter((n) => n >= 0 && n <= 6))].sort(), est: clampN(r.est || 0, 0, 8), last: /^\d{4}-\d\d-\d\d$/.test(r.last || '') ? r.last : '', created: +r.created || Date.now() }))
     .filter((r) => r.days.length);
   const log = d.log.filter((l) => l && +l.t > 0 && +l.sec > 0).map((l) => ({ t: +l.t, sec: Math.round(+l.sec), task: str(l.task, 80) }));
   const st = Object.assign(defaults(), d.settings, { profiles, name: str(d.settings.name, 24), onboarded: true,
@@ -732,7 +765,15 @@ async function renderSettings() {
     localStorage.removeItem(KEY); location.reload();
   };
   dd.append(row('Effacer mes données', rs, 'Tout est stocké sur ce téléphone seulement')); box.append(dd);
-  box.append(el('p', 'sub', 'Mon Temps 2.2 · aucune donnée envoyée sur internet'));
+  if (!native) {
+    const up = el('div', 'set-sec'); const ub = el('button', 'btn', 'Mettre à jour');
+    ub.onclick = async () => {
+      try { (await navigator.serviceWorker.getRegistrations()).forEach((r) => r.unregister()); (await caches.keys()).forEach((k) => caches.delete(k)); } catch (e) { /* rien */ }
+      location.reload();
+    };
+    up.append(row('Charger la dernière version', ub, 'Recharge l’appli (tes données restent)')); box.append(up);
+  }
+  box.append(el('p', 'sub', 'Mon Temps ' + VERSION + (native ? ' (application)' : ' (web)') + ' · aucune donnée envoyée sur internet'));
 }
 
 /* ---------- Première ouverture (onboarding) ---------- */
