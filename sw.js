@@ -1,15 +1,20 @@
 /* Service worker : met l'appli en cache pour qu'elle marche hors connexion.
    Tous les chemins sont relatifs : fonctionne sur https://nom.github.io/depot/ */
-const CACHE = 'mon-temps-v1';
+const CACHE = 'mon-temps-v2';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
-    .then(() => self.clients.claim()));
+  e.waitUntil((async () => {
+    const keys = await caches.keys();
+    const upgraded = keys.some((k) => k !== CACHE);            // une ancienne version était installée
+    await Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)));
+    await self.clients.claim();
+    if (upgraded) (await self.clients.matchAll({ type: 'window' })).forEach((c) => c.navigate(c.url).catch(() => {}));
+  })());
 });
 /* Cache d'abord (rapide, hors connexion), et mise à jour discrète en arrière-plan. */
 self.addEventListener('fetch', (e) => {

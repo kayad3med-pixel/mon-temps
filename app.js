@@ -1,44 +1,87 @@
 'use strict';
-/* Mon Temps — tâches + Pomodoro. Tout est stocké sur l'appareil (localStorage). */
+/* Mon Temps v2 — tâches, profils, Pomodoro, bilan, rappels.
+   Tout est stocké sur l'appareil (localStorage). Aucun serveur, aucune clé. */
 
 const KEY = 'montemps.v1';
-const DUR = { work: 25 * 60000, short: 5 * 60000, long: 15 * 60000 };
 const PHASE_NAME = { work: 'Travail', short: 'Pause', long: 'Grande pause' };
 const CIRC = 2 * Math.PI * 90;
 const $ = (s) => document.querySelector(s);
+const EMOJIS = ['🎓', '💼', '🏃', '🏠', '✨', '📚', '🎨', '🧘', '💻', '🛒'];
+const PRESETS = [
+  { key: 'etudes', name: 'Études', emoji: '🎓' }, { key: 'travail', name: 'Travail', emoji: '💼' },
+  { key: 'sport', name: 'Sport', emoji: '🏃' }, { key: 'maison', name: 'Maison', emoji: '🏠' },
+  { key: 'perso', name: 'Perso', emoji: '✨' },
+];
+const RHYTHMS = [
+  { k: 'classic', label: 'Classique', sub: '25 min de travail · 5 min de pause', w: 25, s: 5, l: 15 },
+  { k: 'long', label: 'Long', sub: '50 min de travail · 10 min de pause', w: 50, s: 10, l: 20 },
+  { k: 'short', label: 'Court', sub: '15 min de travail · 3 min de pause', w: 15, s: 3, l: 10 },
+];
+const GOALS = [30, 60, 120, 180, 240];
+const REMINDS = [[null, 'Non'], [0, 'À l’heure'], [5, '5 min avant'], [10, '10 min avant'], [30, '30 min avant']];
 
 /* ---------- Données ---------- */
+const defaults = () => ({ name: '', onboarded: false, active: null, profiles: [], goal: 120,
+  notifEnd: true, remind: 5, daily: false, dailyTime: '08:00', permAsked: false });
 let db = load();
 function load() {
-  const base = { tasks: [], log: [], timer: null, theme: 'auto' };
-  try { return Object.assign(base, JSON.parse(localStorage.getItem(KEY)) || {}); }
-  catch (e) { return base; }
+  const base = { tasks: [], log: [], timer: null, theme: 'auto', nid: 1000 };
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY)) || {};
+    const out = Object.assign(base, s);
+    out.settings = Object.assign(defaults(), s.settings || {});
+    return out;
+  } catch (e) { base.settings = defaults(); return base; }
 }
-function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { /* stockage plein ou bloqué */ }
-}
+function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { /* stockage plein */ } }
+const S = () => db.settings;
 const pad = (n) => String(n).padStart(2, '0');
 function dayKey(d) { d = d instanceof Date ? d : new Date(d); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
 const today = () => dayKey(new Date());
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const mkProfile = (name, emoji, w, s, l) => ({ id: uid(), name, emoji, work: w, short: s, long: l });
+const profById = (id) => S().profiles.find((p) => p.id === id) || S().profiles[0];
+const activeP = () => profById(S().active);
 
-/* Les tâches non faites des jours passés sont reportées à aujourd'hui ; les faites sont supprimées après 1 jour. */
+function ensureProfiles() {
+  if (!S().profiles.length) S().profiles.push(mkProfile('Perso', '✨', 25, 5, 15));
+  if (!S().profiles.some((p) => p.id === S().active)) S().active = S().profiles[0].id;
+  db.tasks.forEach((t) => { if (!S().profiles.some((p) => p.id === t.profile)) t.profile = S().profiles[0].id; });
+  if (db.timer && !db.timer.durs) db.timer.durs = { work: 25 * 60000, short: 5 * 60000, long: 15 * 60000 };   // minuteur de la v1
+}
+/* Tâches non faites des jours passés : reportées à aujourd'hui. Faites : supprimées. */
 function rollover() {
   const t = today(); let changed = false;
   db.tasks = db.tasks.filter((x) => { if (x.date < t && x.done) { changed = true; return false; } return true; });
   db.tasks.forEach((x) => { if (x.date < t) { x.date = t; changed = true; } });
-  const limit = Date.now() - 120 * 864e5;           // historique gardé 120 jours
+  const limit = Date.now() - 120 * 864e5;
   const n = db.log.length; db.log = db.log.filter((l) => l.t > limit);
   if (changed || n !== db.log.length) save();
 }
 
-/* ---------- Icônes ---------- */
+/* ---------- Petits outils d'interface ---------- */
 const ICON = {
   check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>',
   trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
 };
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function toggle(checked, onchange, label) {
+  const w = el('label', 'switch'); const i = el('input'); i.type = 'checkbox'; i.checked = !!checked;
+  if (label) i.setAttribute('aria-label', label);
+  i.onchange = () => onchange(i.checked); w.append(i, el('span')); return w;
+}
+function select(opts, value, onchange) {
+  const s = el('select');
+  opts.forEach(([v, l]) => { const o = el('option', '', l); o.value = String(v); s.append(o); });
+  s.value = String(value); s.onchange = () => onchange(s.value); return s;
+}
+function row(label, control, sub) {
+  const r = el('div', 'set-row'); const l = el('div', 'lbl', label);
+  if (sub) l.append(el('small', '', sub));
+  r.append(l); if (control) r.append(control); return r;
+}
+const fmtGoal = (m) => (m >= 60 ? (m / 60) + ' h' : m + ' min');
 
 /* ---------- Thème ---------- */
 function applyTheme() {
@@ -57,7 +100,7 @@ $('#btn-theme').onclick = () => {
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 
 /* ---------- Navigation ---------- */
-const TITLES = { today: 'Aujourd’hui', timer: 'Minuteur', stats: 'Bilan' };
+const TITLES = { today: 'Aujourd’hui', timer: 'Minuteur', stats: 'Bilan', settings: 'Réglages' };
 let view = 'today';
 function show(v) {
   view = v;
@@ -66,6 +109,7 @@ function show(v) {
   $('#screen-title').textContent = TITLES[v];
   if (v === 'today') renderToday();
   if (v === 'stats') renderStats();
+  if (v === 'settings') renderSettings();
   renderTimer();
   $('main').scrollTop = 0;
 }
@@ -85,17 +129,148 @@ function ask(title, text, yes, no) {
   });
 }
 
-/* ---------- Aujourd'hui ---------- */
+/* ---------- Notifications ----------
+   Application Android (Capacitor) : vraies notifications programmées, qui sonnent même écran éteint.
+   Navigateur : notification seulement si l'appli est en arrière-plan (pas de programmation possible). */
+const cap = window.Capacitor;
+const native = !!(cap && cap.isNativePlatform && cap.isNativePlatform() && cap.nativePromise);
+const LN = native ? new Proxy({}, { get: (_, m) => (o) => cap.nativePromise('LocalNotifications', m, o || {}) }) : null;
+const CHANNEL = 'mon-temps';
+let channelDone = false;
+async function ensureChannel() {
+  if (!LN || channelDone) return; channelDone = true;
+  try { await LN.createChannel({ id: CHANNEL, name: 'Minuteur et rappels', description: 'Fin des sessions et rappels de tâches',
+    importance: 5, visibility: 1, vibration: true, lights: true }); } catch (e) { /* tant pis */ }
+}
+async function permState() {
+  try {
+    if (LN) return (await LN.checkPermissions()).display;
+    if ('Notification' in window) return Notification.permission === 'default' ? 'prompt' : Notification.permission;
+  } catch (e) { /* rien */ }
+  return 'denied';
+}
+async function ensureNotifPerms(interactive) {
+  let st = await permState();
+  if (st === 'prompt' || st === 'prompt-with-rationale') {
+    if (!interactive && S().permAsked) return false;
+    S().permAsked = true; save();
+    try {
+      if (LN) st = (await LN.requestPermissions()).display;
+      else st = (await Notification.requestPermission()) === 'granted' ? 'granted' : 'denied';
+    } catch (e) { st = 'denied'; }
+  }
+  if (st === 'granted' && LN) await ensureChannel();
+  return st === 'granted';
+}
+async function exactOk() {
+  if (!LN) return true;
+  try { return (await LN.checkExactNotificationSetting()).exact_alarm !== 'denied'; } catch (e) { return true; }
+}
+async function askExact() {
+  if (!LN || await exactOk()) return;
+  if (await ask('Sonnerie à l’heure pile', 'Pour que la notification arrive à la seconde près, même écran éteint, autorise « Alarmes et rappels » pour Mon Temps.', 'Ouvrir les réglages', 'Plus tard')) {
+    try { await LN.changeExactNotificationSetting(); } catch (e) { /* rien */ }
+  }
+}
+function phaseTexts(t, ended) {            // textes de la notification de fin de `ended`
+  if (ended === 'work') {
+    const next = (t.cycle + 1) % 4 === 0 ? t.durs.long : t.durs.short;
+    return ['Session terminée 🎉', t.title + ' — bravo ! Pause de ' + Math.round(next / 60000) + ' min.'];
+  }
+  return ['Pause terminée ⏰', 'C’est reparti : ' + t.title];
+}
+async function scheduleEnd() {
+  const t = db.timer;
+  if (!LN || !t || t.status !== 'running' || !S().notifEnd) return;
+  try {
+    if (!(await permState() === 'granted')) return;
+    await ensureChannel();
+    const [title, body] = phaseTexts(t, t.phase);
+    await LN.cancel({ notifications: [{ id: 1 }] });
+    await LN.schedule({ notifications: [{ id: 1, title, body, channelId: CHANNEL,
+      schedule: { at: new Date(t.endAt), allowWhileIdle: true } }] });
+  } catch (e) { /* tant pis */ }
+}
+async function cancelEnd() { if (LN) try { await LN.cancel({ notifications: [{ id: 1 }] }); } catch (e) { /* rien */ } }
+
+let syncing = Promise.resolve();
+function syncReminders() { syncing = syncing.then(doSync).catch(() => {}); }
+async function doSync() {
+  if (!LN) return;
+  const pend = (await LN.getPending()).notifications || [];
+  const old = pend.filter((n) => n.id >= 1000 || n.id === 2).map((n) => ({ id: n.id }));
+  if (old.length) await LN.cancel({ notifications: old });
+  if (!S().onboarded || (await permState()) !== 'granted') return;
+  await ensureChannel();
+  const list = [];
+  const rm = S().remind;
+  if (rm !== null && rm !== undefined) {
+    db.tasks.filter((t) => t.date === today() && !t.done).forEach((t) => {
+      if (!t.nid) t.nid = ++db.nid;
+      const [h, m] = t.time.split(':').map(Number);
+      const at = new Date(); at.setHours(h, m, 0, 0); at.setMinutes(at.getMinutes() - rm);
+      if (at.getTime() > Date.now() + 1000) list.push({ id: t.nid, channelId: CHANNEL,
+        title: '⏰ ' + t.title, body: rm ? 'Dans ' + rm + ' min (' + t.time + ')' : 'C’est l’heure ! (' + t.time + ')',
+        schedule: { at, allowWhileIdle: true } });
+    });
+    save();
+  }
+  if (S().daily) {
+    const [h, m] = S().dailyTime.split(':').map(Number);
+    list.push({ id: 2, channelId: CHANNEL, title: 'Bonjour' + (S().name ? ' ' + S().name : '') + ' 👋',
+      body: 'Prépare ta journée : ajoute tes tâches du jour.', schedule: { on: { hour: h, minute: m }, allowWhileIdle: true } });
+  }
+  if (list.length) await LN.schedule({ notifications: list });
+}
+function webNotify(title, body) {
+  if (native || !('Notification' in window) || Notification.permission !== 'granted' || !document.hidden) return;
+  const opts = { body, icon: 'icons/icon-192.png', vibrate: [300, 150, 300], tag: 'mt-end' };
+  if (navigator.serviceWorker) navigator.serviceWorker.ready.then((r) => r.showNotification(title, opts)).catch(() => {});
+  else new Notification(title, opts);
+}
+
+/* ---------- Écran Aujourd'hui ---------- */
+function greeting() {
+  const h = new Date().getHours();
+  const g = h < 5 ? 'Bonsoir' : h < 18 ? 'Bonjour' : 'Bonsoir';
+  return g + (S().name ? ' ' + S().name : '') + ' 👋';
+}
+function streak() {
+  const days = new Set(db.log.filter((l) => l.sec >= 60).map((l) => dayKey(l.t)));
+  if (focusSec((l) => dayKey(l.t) === today()) >= 60) days.add(today());
+  const d = new Date(); d.setHours(12, 0, 0, 0);
+  if (!days.has(dayKey(d))) d.setDate(d.getDate() - 1);
+  let n = 0; while (days.has(dayKey(d))) { n++; d.setDate(d.getDate() - 1); }
+  return n;
+}
+function renderGoal() {
+  const sec = focusSec((l) => dayKey(l.t) === today());
+  const goal = S().goal * 60, pct = Math.min(100, Math.round((sec / goal) * 100));
+  $('#goal-text').textContent = '🎯 ' + dur(sec) + ' / ' + fmtGoal(S().goal);
+  const n = streak(); $('#streak-text').textContent = n ? '🔥 ' + n + ' jour' + (n > 1 ? 's' : '') : '';
+  const f = $('#goal-fill'); f.style.width = pct + '%'; f.classList.toggle('done', sec >= goal);
+}
+function renderChips() {
+  const box = $('#chips'); box.textContent = '';
+  S().profiles.forEach((p) => {
+    const b = el('button', 'pchip' + (p.id === S().active ? ' on' : ''), p.emoji + ' ' + p.name);
+    b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', p.id === S().active);
+    b.onclick = () => { S().active = p.id; save(); renderToday(); };
+    box.append(b);
+  });
+  const add = el('button', 'pchip add', '+ Profil'); add.onclick = () => openProfileForm(null); box.append(add);
+}
 function renderToday() {
   const t = today();
-  const list = db.tasks.filter((x) => x.date === t)
+  renderChips(); renderGoal();
+  const list = db.tasks.filter((x) => x.date === t && x.profile === S().active)
     .sort((a, b) => a.time.localeCompare(b.time) || a.created - b.created);
   const ul = $('#task-list'); ul.textContent = '';
   list.forEach((task) => {
     const li = el('li', 'task' + (task.done ? ' done' : '') + (db.timer && db.timer.taskId === task.id ? ' active' : ''));
     const chk = el('button', 'check'); chk.setAttribute('aria-label', task.done ? 'Décocher' : 'Cocher');
     chk.innerHTML = '<span>' + ICON.check + '</span>';
-    chk.onclick = () => { task.done = !task.done; save(); renderToday(); };
+    chk.onclick = () => { task.done = !task.done; save(); renderToday(); syncReminders(); };
     const main = el('button', 'task-main');
     main.setAttribute('aria-label', 'Lancer le minuteur : ' + task.title);
     main.append(el('span', 'task-time', task.time), el('span', 'task-title', task.title));
@@ -105,7 +280,7 @@ function renderToday() {
     const del = el('button', 'mini del'); del.innerHTML = ICON.trash; del.setAttribute('aria-label', 'Supprimer');
     del.onclick = async () => {
       if (await ask('Supprimer cette tâche ?', task.title, 'Supprimer', 'Annuler')) {
-        db.tasks = db.tasks.filter((x) => x.id !== task.id); save(); renderToday();
+        db.tasks = db.tasks.filter((x) => x.id !== task.id); save(); renderToday(); syncReminders();
       }
     };
     li.append(chk, main, ed, del); ul.append(li);
@@ -113,14 +288,14 @@ function renderToday() {
   $('#today-empty').hidden = list.length > 0;
   const done = list.filter((x) => x.done).length;
   const d = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
-  $('#today-sub').textContent = d + (list.length ? ' · ' + done + '/' + list.length + ' faite' + (done > 1 ? 's' : '') : '');
+  $('#today-sub').textContent = greeting() + ' · ' + d + (list.length ? ' · ' + done + '/' + list.length + ' faite' + (done > 1 ? 's' : '') : '');
 }
 
 function nowTime() { const d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
 let editingId = null;
 function openTaskForm(task) {
   editingId = task ? task.id : null;
-  $('#dlg-task-title').textContent = task ? 'Modifier la tâche' : 'Nouvelle tâche';
+  $('#dlg-task-title').textContent = task ? 'Modifier la tâche' : 'Nouvelle tâche (' + activeP().emoji + ' ' + activeP().name + ')';
   $('#f-title').value = task ? task.title : '';
   $('#f-time').value = task ? task.time : nowTime();
   $('#dlg-task').showModal();
@@ -136,9 +311,35 @@ $('#form-task').onsubmit = (e) => {
     const t = db.tasks.find((x) => x.id === editingId);
     if (t) { t.title = title; t.time = time; if (db.timer && db.timer.taskId === t.id) db.timer.title = title; }
   } else {
-    db.tasks.push({ id: uid(), title, time, done: false, date: today(), created: Date.now() });
+    db.tasks.push({ id: uid(), title, time, done: false, date: today(), created: Date.now(), profile: S().active, nid: ++db.nid });
   }
-  save(); $('#dlg-task').close(); renderToday();
+  save(); $('#dlg-task').close(); renderToday(); syncReminders();
+};
+
+/* ---------- Profils ---------- */
+let editingProfile = null, pEmoji = EMOJIS[0];
+function openProfileForm(p) {
+  editingProfile = p ? p.id : null; pEmoji = p ? p.emoji : EMOJIS[S().profiles.length % EMOJIS.length];
+  $('#dlg-profile-title').textContent = p ? 'Modifier le profil' : 'Nouveau profil';
+  $('#p-name').value = p ? p.name : '';
+  $('#p-work').value = p ? p.work : 25; $('#p-short').value = p ? p.short : 5; $('#p-long').value = p ? p.long : 15;
+  const box = $('#p-emojis'); box.textContent = '';
+  EMOJIS.forEach((e) => {
+    const b = el('button', e === pEmoji ? 'on' : '', e); b.type = 'button';
+    b.onclick = () => { pEmoji = e; [...box.children].forEach((c) => c.classList.toggle('on', c === b)); };
+    box.append(b);
+  });
+  $('#dlg-profile').showModal();
+}
+$('#p-cancel').onclick = () => $('#dlg-profile').close();
+const clampN = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(+v) || lo));
+$('#form-profile').onsubmit = (e) => {
+  e.preventDefault();
+  const name = $('#p-name').value.trim(); if (!name) return;
+  const w = clampN($('#p-work').value, 1, 180), s = clampN($('#p-short').value, 1, 60), l = clampN($('#p-long').value, 1, 90);
+  if (editingProfile) Object.assign(profById(editingProfile), { name, emoji: pEmoji, work: w, short: s, long: l });
+  else { const p = mkProfile(name, pEmoji, w, s, l); S().profiles.push(p); S().active = p.id; }
+  save(); $('#dlg-profile').close(); show(view);
 };
 
 /* ---------- Son, vibration, écran allumé ---------- */
@@ -154,8 +355,7 @@ function audio() {
 function chime() {
   const c = audio();
   if (c) {
-    const notes = [880, 1174.66, 1567.98, 1174.66, 880, 1174.66, 1567.98];
-    notes.forEach((f, i) => {
+    [880, 1174.66, 1567.98, 1174.66, 880, 1174.66, 1567.98].forEach((f, i) => {
       const t0 = c.currentTime + i * 0.28;
       const o = c.createOscillator(), g = c.createGain();
       o.type = 'sine'; o.frequency.value = f;
@@ -177,16 +377,19 @@ async function wakeLock(on) {
 }
 
 /* ---------- Pomodoro ----------
-   L'état garde l'HEURE DE FIN (endAt) et non un compteur : en quittant puis revenant
-   dans l'appli, le temps restant est recalculé avec l'horloge, donc toujours juste. */
+   L'état garde l'HEURE DE FIN (endAt) et non un compteur : si je quitte l'appli puis je reviens,
+   le temps restant est recalculé avec l'horloge, donc toujours juste. */
 const now = () => Date.now();
 const remaining = (t) => (t.status === 'running' ? Math.max(0, t.endAt - now()) : t.remaining);
+const mins = (p) => ({ work: p.work * 60000, short: p.short * 60000, long: p.long * 60000 });
 
 function startTimer(task) {
   audio();
-  db.timer = { taskId: task ? task.id : null, title: task ? task.title : 'Session libre',
-    phase: 'work', status: 'running', total: DUR.work, remaining: DUR.work, endAt: now() + DUR.work, cycle: 0 };
+  const p = task ? profById(task.profile) : activeP(); const durs = mins(p);
+  db.timer = { taskId: task ? task.id : null, title: task ? task.title : 'Session libre', durs,
+    phase: 'work', status: 'running', total: durs.work, remaining: durs.work, endAt: now() + durs.work, cycle: 0 };
   save(); show('timer');
+  if (S().notifEnd) ensureNotifPerms(false).then(() => scheduleEnd()); else cancelEnd();
 }
 async function startFromTask(task) {
   const t = db.timer;
@@ -200,15 +403,14 @@ function logFocus(t) {
   const sec = Math.round((t.total - remaining(t)) / 1000);
   if (sec >= 10) db.log.push({ t: now(), sec, task: t.title });
 }
-function pauseTimer() { const t = db.timer; t.remaining = remaining(t); t.status = 'paused'; save(); renderTimer(); }
-function resumeTimer() { const t = db.timer; audio(); t.endAt = now() + t.remaining; t.status = 'running'; save(); renderTimer(); }
-function beginPhase() { const t = db.timer; audio(); t.endAt = now() + t.remaining; t.status = 'running'; save(); renderTimer(); }
+function pauseTimer() { const t = db.timer; t.remaining = remaining(t); t.status = 'paused'; save(); cancelEnd(); renderTimer(); }
+function resumeTimer() { const t = db.timer; audio(); t.endAt = now() + t.remaining; t.status = 'running'; save(); scheduleEnd(); renderTimer(); }
+function beginPhase() { resumeTimer(); }
 async function stopTimer() {
   const t = db.timer; if (!t) return;
-  const going = t.status !== 'ready';
-  if (going && !(await ask('Arrêter le minuteur ?', t.phase === 'work' ? 'Le temps déjà travaillé sera gardé dans le bilan.' : 'La pause sera abandonnée.', 'Arrêter', 'Continuer'))) return;
+  if (t.status !== 'ready' && !(await ask('Arrêter le minuteur ?', t.phase === 'work' ? 'Le temps déjà travaillé sera gardé dans le bilan.' : 'La pause sera abandonnée.', 'Arrêter', 'Continuer'))) return;
   const cur = db.timer; if (!cur) return;
-  logFocus(cur); db.timer = null; save(); wakeLock(false); renderTimer(); renderToday();
+  logFocus(cur); db.timer = null; save(); cancelEnd(); wakeLock(false); renderTimer(); renderToday();
 }
 $('#btn-free').onclick = () => startTimer(null);
 $('#btn-stop').onclick = stopTimer;
@@ -222,17 +424,21 @@ let alerting = false;
 function completePhase() {
   const t = db.timer; if (!t || alerting) return;
   const wasWork = t.phase === 'work';
+  const [ntitle, nbody] = phaseTexts(t, t.phase);
   if (wasWork) { db.log.push({ t: t.endAt, sec: Math.round(t.total / 1000), task: t.title }); t.cycle++; }
   const next = wasWork ? (t.cycle % 4 === 0 ? 'long' : 'short') : 'work';
-  Object.assign(t, { phase: next, status: 'ready', total: DUR[next], remaining: DUR[next], endAt: 0 });
-  save(); wakeLock(false); renderTimer(); renderStats(); chime();
+  Object.assign(t, { phase: next, status: 'ready', total: t.durs[next], remaining: t.durs[next], endAt: 0 });
+  save(); wakeLock(false); renderTimer(); renderStats(); renderGoal();
+  if (document.hidden) webNotify(ntitle, nbody); else chime();
+  if (LN) setTimeout(() => { if (!document.hidden) LN.removeDeliveredNotifications({ notifications: [{ id: 1 }] }).catch(() => {}); }, 1500);
   let title, text, yes;
+  const lg = Math.round(t.durs.long / 60000), sh = Math.round(t.durs.short / 60000), wk = Math.round(t.durs.work / 60000);
   if (wasWork) {
     title = 'Session terminée 🎉';
-    text = next === 'long' ? 'Bravo, 4 sessions de suite ! Prends une grande pause de 15 minutes.' : 'Bien joué ! Prends une pause de 5 minutes.';
-    yes = next === 'long' ? 'Lancer la pause (15 min)' : 'Lancer la pause (5 min)';
+    text = next === 'long' ? 'Bravo, 4 sessions de suite ! Prends une grande pause de ' + lg + ' minutes.' : 'Bien joué ! Prends une pause de ' + sh + ' minutes.';
+    yes = 'Lancer la pause (' + (next === 'long' ? lg : sh) + ' min)';
   } else {
-    title = 'Pause terminée ⏰'; text = 'C’est reparti ! Une nouvelle session de 25 minutes t’attend.'; yes = 'Lancer le travail';
+    title = 'Pause terminée ⏰'; text = 'C’est reparti ! Une nouvelle session de ' + wk + ' minutes t’attend.'; yes = 'Lancer le travail';
   }
   alerting = true;
   ask(title, text, yes, 'Plus tard').then((go) => {
@@ -259,8 +465,7 @@ function renderTimer() {
   const inCycle = t.phase === 'work' ? t.cycle % 4 : (t.phase === 'long' ? 4 : t.cycle % 4 || 4);
   const dots = $('#dots'); if (dots.children.length !== 4) { dots.textContent = ''; for (let i = 0; i < 4; i++) dots.append(el('span', 'dot')); }
   [...dots.children].forEach((d, i) => d.classList.toggle('on', i < inCycle));
-  const m = $('#btn-main');
-  m.textContent = t.status === 'running' ? 'Pause' : t.status === 'paused' ? 'Reprendre'
+  $('#btn-main').textContent = t.status === 'running' ? 'Pause' : t.status === 'paused' ? 'Reprendre'
     : t.phase === 'work' ? 'Démarrer le travail' : 'Démarrer la pause';
   document.title = t.status === 'running' ? fmt(rem) + ' · ' + PHASE_NAME[t.phase] : 'Mon Temps';
   wakeLock(t.status === 'running');
@@ -283,13 +488,10 @@ function focusSec(pred) {
   if (t && t.phase === 'work' && t.status !== 'ready' && pred({ t: now() })) s += Math.round((t.total - remaining(t)) / 1000);
   return s;
 }
-function dur(sec) {
-  const m = Math.floor(sec / 60), h = Math.floor(m / 60);
-  return h ? h + ' h ' + pad(m % 60) : m + ' min';
-}
+function dur(sec) { const m = Math.floor(sec / 60), h = Math.floor(m / 60); return h ? h + ' h ' + pad(m % 60) : m + ' min'; }
 function weekDays() {
   const d = new Date(); d.setHours(12, 0, 0, 0);
-  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));    // lundi
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
   return Array.from({ length: 7 }, (_, i) => { const x = new Date(d); x.setDate(d.getDate() + i); return dayKey(x); });
 }
 function renderStats() {
@@ -299,10 +501,12 @@ function renderStats() {
   const weekSec = per.reduce((a, b) => a + b, 0);
   const nToday = db.log.filter((l) => dayKey(l.t) === t).length;
   const nWeek = db.log.filter((l) => days.includes(dayKey(l.t))).length;
-  $('#stat-today').textContent = dur(todaySec);
-  $('#stat-week').textContent = dur(weekSec);
+  $('#stat-today').textContent = dur(todaySec); $('#stat-week').textContent = dur(weekSec);
   $('#stat-today-n').textContent = nToday + ' session' + (nToday > 1 ? 's' : '');
   $('#stat-week-n').textContent = nWeek + ' session' + (nWeek > 1 ? 's' : '');
+  const n = streak(); $('#stat-streak').textContent = n + ' jour' + (n > 1 ? 's' : '');
+  $('#stat-goal').textContent = Math.min(999, Math.round(todaySec / (S().goal * 60) * 100)) + ' %';
+  $('#stat-goal-n').textContent = 'sur ' + fmtGoal(S().goal);
   const max = Math.max(...per, 30 * 60);
   const chart = $('#chart'); chart.textContent = '';
   const names = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
@@ -321,6 +525,145 @@ function renderStats() {
   entries.forEach(([name, sec]) => { const li = el('li'); li.append(el('span', '', name), el('strong', '', dur(sec))); ul.append(li); });
 }
 
+/* ---------- Réglages ---------- */
+function notifBlock(box, st) {
+  const sec = el('div', 'set-sec');
+  sec.append(
+    row('Notification de fin du minuteur', toggle(S().notifEnd, (v) => { S().notifEnd = v; save(); if (v) ensureNotifPerms(true).then(() => { scheduleEnd(); if (view === 'settings') renderSettings(); }); else cancelEnd(); }, 'Notification de fin'), 'Sonne même si l’écran est éteint'),
+    row('Rappel avant chaque tâche', select(REMINDS, S().remind === null ? 'null' : S().remind, (v) => { S().remind = v === 'null' ? null : +v; save(); ensureNotifPerms(true).then(syncReminders); })),
+    row('Rappel chaque matin', toggle(S().daily, (v) => { S().daily = v; save(); ensureNotifPerms(true).then(syncReminders); }, 'Rappel quotidien'), 'Pour préparer ta journée'));
+  if (S().daily) { const ti = el('input'); ti.type = 'time'; ti.value = S().dailyTime; ti.onchange = () => { if (ti.value) { S().dailyTime = ti.value; save(); syncReminders(); } }; sec.append(row('Heure du rappel', ti)); }
+  if (st !== 'granted') {
+    const b = el('button', 'btn primary', 'Autoriser'); b.onclick = async () => { S().permAsked = false; await ensureNotifPerms(true); renderSettings(); syncReminders(); };
+    sec.append(row('Notifications non autorisées', b, 'Autorise-les pour recevoir les alertes'));
+  }
+  box.append(sec);
+}
+let rsTok = 0;
+async function renderSettings() {
+  const tok = ++rsTok; const box = $('#view-settings');
+  const st = await permState(); const exact = native ? await exactOk() : true;
+  if (view !== 'settings' || tok !== rsTok) return;
+  box.textContent = '';
+  box.append(el('h2', '', 'Toi'));
+  const me = el('div', 'set-sec'); const ni = el('input'); ni.type = 'text'; ni.maxLength = 24; ni.value = S().name; ni.placeholder = 'Ton prénom';
+  ni.onchange = () => { S().name = ni.value.trim(); save(); syncReminders(); }; me.append(row('Prénom', ni));
+  const gs = select(GOALS.map((g) => [g, fmtGoal(g)]), GOALS.includes(S().goal) ? S().goal : 120, (v) => { S().goal = +v; save(); });
+  me.append(row('Objectif par jour', gs, 'Temps de concentration visé')); box.append(me);
+
+  box.append(el('h2', '', 'Profils'));
+  const ps = el('div', 'set-sec');
+  S().profiles.forEach((p) => {
+    const r = el('div', 'set-row prow'); r.append(el('span', 'emo', p.emoji));
+    const l = el('div', 'lbl', p.name); l.append(el('small', '', p.work + ' min · pause ' + p.short + ' · grande pause ' + p.long)); r.append(l);
+    const ed = el('button', 'mini'); ed.innerHTML = ICON.edit; ed.setAttribute('aria-label', 'Modifier ' + p.name); ed.onclick = () => openProfileForm(p); r.append(ed);
+    if (S().profiles.length > 1) {
+      const del = el('button', 'mini del'); del.innerHTML = ICON.trash; del.setAttribute('aria-label', 'Supprimer ' + p.name);
+      del.onclick = async () => {
+        if (!(await ask('Supprimer le profil « ' + p.name + ' » ?', 'Ses tâches seront aussi supprimées.', 'Supprimer', 'Annuler'))) return;
+        db.tasks = db.tasks.filter((x) => x.profile !== p.id); S().profiles = S().profiles.filter((x) => x.id !== p.id);
+        ensureProfiles(); save(); syncReminders(); renderSettings();
+      };
+      r.append(del);
+    }
+    ps.append(r);
+  });
+  const add = el('button', 'btn primary', '+ Nouveau profil'); add.onclick = () => openProfileForm(null);
+  ps.append(row('', add)); box.append(ps);
+
+  box.append(el('h2', '', 'Notifications')); notifBlock(box, st);
+  if (native) {
+    const ex = el('div', 'set-sec'); const ok = exact;
+    const b = el('button', 'btn', ok ? 'Activées ✓' : 'Activer'); b.onclick = askExact;
+    ex.append(row('Alarmes précises', b, 'Pour sonner à la seconde près écran éteint')); box.append(ex);
+  }
+
+  box.append(el('h2', '', 'Données'));
+  const dd = el('div', 'set-sec'); const rs = el('button', 'btn danger', 'Tout effacer');
+  rs.onclick = async () => {
+    if (!(await ask('Tout effacer ?', 'Tâches, profils et bilan seront supprimés de ce téléphone. Impossible d’annuler.', 'Tout effacer', 'Annuler'))) return;
+    await cancelEnd(); if (LN) { try { const p = (await LN.getPending()).notifications || []; if (p.length) await LN.cancel({ notifications: p.map((n) => ({ id: n.id })) }); } catch (e) { /* rien */ } }
+    localStorage.removeItem(KEY); location.reload();
+  };
+  dd.append(row('Effacer mes données', rs, 'Tout est stocké sur ce téléphone seulement')); box.append(dd);
+  box.append(el('p', 'sub', 'Mon Temps 2.0 · aucune donnée envoyée sur internet'));
+}
+
+/* ---------- Première ouverture (onboarding) ---------- */
+const ob = { step: 0, name: '', picks: new Set(['etudes']), rhythm: 'classic', custom: { w: 25, s: 5, l: 15 },
+  goal: 120, end: true, remind: 5, daily: false, time: '08:00' };
+function optBtn(on, html, sub, click) {
+  const b = el('button', 'opt' + (on ? ' on' : '')); b.type = 'button';
+  const w = el('div'); w.append(document.createTextNode(html)); if (sub) w.append(el('small', '', sub));
+  b.append(w); b.onclick = click; return b;
+}
+const OB_STEPS = [
+  (box) => {
+    box.append(el('div', 'ob-hero', '⏱️'), el('h2', '', 'Bienvenue sur Mon Temps'),
+      el('p', '', 'Organise ta journée et reste concentré. Quelques questions et c’est prêt (30 secondes).'));
+    const i = el('input'); i.type = 'text'; i.maxLength = 24; i.placeholder = 'Comment t’appelles-tu ?'; i.value = ob.name;
+    i.oninput = () => (ob.name = i.value); i.setAttribute('aria-label', 'Ton prénom'); box.append(i);
+  },
+  (box) => {
+    box.append(el('h2', '', 'Que veux-tu organiser ?'), el('p', '', 'Chaque choix devient un profil avec ses propres tâches. Tu pourras en ajouter d’autres.'));
+    const g = el('div', 'opts two');
+    PRESETS.forEach((p) => g.append(optBtn(ob.picks.has(p.key), p.emoji + '  ' + p.name, '', () => {
+      if (ob.picks.has(p.key)) ob.picks.delete(p.key); else ob.picks.add(p.key); renderOb();
+    })));
+    box.append(g);
+  },
+  (box) => {
+    box.append(el('h2', '', 'Ton rythme de concentration'), el('p', '', 'Tu pourras le changer pour chaque profil.'));
+    const g = el('div', 'opts');
+    RHYTHMS.forEach((r) => g.append(optBtn(ob.rhythm === r.k, r.label, r.sub, () => { ob.rhythm = r.k; renderOb(); })));
+    g.append(optBtn(ob.rhythm === 'custom', 'Personnalisé', 'Je choisis mes durées', () => { ob.rhythm = 'custom'; renderOb(); }));
+    box.append(g);
+    if (ob.rhythm === 'custom') {
+      const tr = el('div', 'trio');
+      [['Travail (min)', 'w', 180], ['Pause (min)', 's', 60], ['Grande pause', 'l', 90]].forEach(([lab, k, mx]) => {
+        const l = el('label', '', lab); const i = el('input'); i.type = 'number'; i.min = 1; i.max = mx; i.value = ob.custom[k];
+        i.oninput = () => (ob.custom[k] = clampN(i.value, 1, mx)); l.append(i); tr.append(l);
+      });
+      box.append(tr);
+    }
+  },
+  (box) => {
+    box.append(el('h2', '', 'Ton objectif par jour'), el('p', '', 'Combien de temps de concentration veux-tu viser chaque jour ?'));
+    const g = el('div', 'opts two');
+    GOALS.forEach((m) => g.append(optBtn(ob.goal === m, fmtGoal(m), m === 120 ? 'Recommandé' : '', () => { ob.goal = m; renderOb(); })));
+    box.append(g);
+  },
+  (box) => {
+    box.append(el('h2', '', 'Notifications'), el('p', '', 'Pour ne rien oublier, même écran éteint. Tu pourras tout changer dans Réglages.'));
+    const s = el('div', 'set-sec');
+    s.append(row('Fin du minuteur', toggle(ob.end, (v) => (ob.end = v), 'Fin du minuteur'), 'Sonne à la fin de chaque période'),
+      row('Rappel avant une tâche', select(REMINDS, ob.remind === null ? 'null' : ob.remind, (v) => (ob.remind = v === 'null' ? null : +v))),
+      row('Rappel chaque matin', toggle(ob.daily, (v) => { ob.daily = v; renderOb(); }, 'Rappel du matin')));
+    if (ob.daily) { const ti = el('input'); ti.type = 'time'; ti.value = ob.time; ti.onchange = () => { if (ti.value) ob.time = ti.value; }; s.append(row('Heure', ti)); }
+    box.append(s);
+  },
+];
+function renderOb() {
+  const box = $('#ob-body'); box.textContent = ''; OB_STEPS[ob.step](box);
+  const dots = $('#ob-dots'); dots.textContent = ''; OB_STEPS.forEach((_, i) => dots.append(el('i', i <= ob.step ? 'on' : '')));
+  $('#ob-back').style.visibility = ob.step ? 'visible' : 'hidden';
+  const last = ob.step === OB_STEPS.length - 1;
+  $('#ob-next').textContent = last ? 'C’est parti !' : 'Suivant';
+  $('#ob-next').disabled = ob.step === 1 && ob.picks.size === 0;
+  box.scrollTop = 0;
+}
+$('#ob-back').onclick = () => { if (ob.step) { ob.step--; renderOb(); } };
+$('#ob-next').onclick = () => { if (ob.step < OB_STEPS.length - 1) { ob.step++; renderOb(); } else finishOb(); };
+async function finishOb() {
+  const r = ob.rhythm === 'custom' ? ob.custom : RHYTHMS.find((x) => x.k === ob.rhythm);
+  Object.assign(S(), { name: ob.name.trim(), goal: ob.goal, notifEnd: ob.end, remind: ob.remind, daily: ob.daily, dailyTime: ob.time, onboarded: true });
+  S().profiles = PRESETS.filter((p) => ob.picks.has(p.key)).map((p) => mkProfile(p.name, p.emoji, r.w, r.s, r.l));
+  S().active = S().profiles[0] && S().profiles[0].id;
+  ensureProfiles(); save();
+  $('#onboard').hidden = true; show('today');
+  if (ob.end || ob.remind !== null || ob.daily) { if (await ensureNotifPerms(true)) { syncReminders(); askExact(); } }
+}
+
 /* ---------- Installation & hors connexion ---------- */
 let installEvt = null;
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; $('#btn-install').hidden = false; });
@@ -330,7 +673,9 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
 
 /* ---------- Démarrage ---------- */
 let lastDay = today();
-function dayCheck() { if (today() !== lastDay) { lastDay = today(); rollover(); if (view === 'today') renderToday(); if (view === 'stats') renderStats(); } }
+function dayCheck() { if (today() !== lastDay) { lastDay = today(); rollover(); syncReminders(); show(view); } }
 setInterval(dayCheck, 30000);
-rollover(); applyTheme(); show('today');
+ensureProfiles(); rollover(); applyTheme(); show('today');
+if (!S().onboarded) { $('#onboard').hidden = false; renderOb(); }
+else syncReminders();
 if (db.timer && db.timer.status === 'running') { tick(); if (db.timer) show('timer'); }

@@ -24,6 +24,11 @@
   <!-- AUJOURD'HUI -->
   <section id="view-today" class="view">
     <p id="today-sub" class="sub"></p>
+    <div id="goal-card" class="goalcard">
+      <div class="goal-row"><span id="goal-text"></span><span id="streak-text"></span></div>
+      <div class="goal-bar"><i id="goal-fill"></i></div>
+    </div>
+    <div id="chips" class="chips" role="tablist" aria-label="Profils"></div>
     <ul id="task-list" class="tasks"></ul>
     <p id="today-empty" class="empty" hidden>Aucune tâche pour aujourd’hui.<br>Touche le bouton <strong>+</strong> pour en ajouter une.</p>
     <button id="btn-add" class="fab" aria-label="Ajouter une tâche">+</button>
@@ -61,18 +66,24 @@
     <div class="cards">
       <div class="card"><span class="card-label">Aujourd’hui</span><strong id="stat-today">0 min</strong><span id="stat-today-n" class="hint"></span></div>
       <div class="card"><span class="card-label">Cette semaine</span><strong id="stat-week">0 min</strong><span id="stat-week-n" class="hint"></span></div>
+      <div class="card"><span class="card-label">Série 🔥</span><strong id="stat-streak">0 jour</strong><span class="hint">jours de suite</span></div>
+      <div class="card"><span class="card-label">Objectif du jour</span><strong id="stat-goal">0 %</strong><span id="stat-goal-n" class="hint"></span></div>
     </div>
     <h2>Les 7 jours de la semaine</h2>
     <div id="chart" class="chart" role="img" aria-label="Temps de concentration par jour"></div>
     <h2>Aujourd’hui par tâche</h2>
     <ul id="stat-tasks" class="stat-tasks"></ul>
   </section>
+
+  <!-- RÉGLAGES -->
+  <section id="view-settings" class="view" hidden></section>
 </main>
 
 <nav class="tabbar" aria-label="Navigation">
   <button data-view="today" class="tab active"><svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg><span>Aujourd’hui</span></button>
   <button data-view="timer" class="tab"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></svg><span>Minuteur</span><i id="tab-dot" class="tab-dot" hidden></i></button>
   <button data-view="stats" class="tab"><svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7"/></svg><span>Bilan</span></button>
+  <button data-view="settings" class="tab"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span>Réglages</span></button>
 </nav>
 
 <!-- Formulaire tâche -->
@@ -92,6 +103,27 @@
   </form>
 </dialog>
 
+<!-- Profil -->
+<dialog id="dlg-profile">
+  <form method="dialog" id="form-profile" autocomplete="off">
+    <h2 id="dlg-profile-title">Nouveau profil</h2>
+    <label>Nom
+      <input id="p-name" type="text" maxlength="24" required placeholder="Ex. : Études">
+    </label>
+    <label>Icône</label>
+    <div id="p-emojis" class="emojis"></div>
+    <div class="trio">
+      <label>Travail (min)<input id="p-work" type="number" min="1" max="180" required></label>
+      <label>Pause (min)<input id="p-short" type="number" min="1" max="60" required></label>
+      <label>Grande pause<input id="p-long" type="number" min="1" max="90" required></label>
+    </div>
+    <div class="dlg-buttons">
+      <button type="button" class="btn" id="p-cancel">Annuler</button>
+      <button type="submit" class="btn primary">Enregistrer</button>
+    </div>
+  </form>
+</dialog>
+
 <!-- Message / confirmation -->
 <dialog id="dlg-msg">
   <h2 id="msg-title"></h2>
@@ -101,6 +133,18 @@
     <button class="btn primary" id="msg-yes"></button>
   </div>
 </dialog>
+
+<!-- Première ouverture -->
+<div id="onboard" class="onboard" hidden>
+  <div class="ob-card">
+    <div id="ob-dots" class="ob-dots"></div>
+    <div id="ob-body" class="ob-body"></div>
+    <div class="ob-buttons">
+      <button id="ob-back" class="btn">Retour</button>
+      <button id="ob-next" class="btn primary">Suivant</button>
+    </div>
+  </div>
+</div>
 
 <script src="app.js"></script>
 </body>
