@@ -6,9 +6,10 @@ Prérequis : Node 20+, Java 21, Android SDK (platform 36, build-tools 35).
 mkdir mon-temps-apk && cd mon-temps-apk
 npm init -y
 npm i @capacitor/core@8 @capacitor/cli@8 @capacitor/android@8 @capacitor/local-notifications@8 @capacitor/filesystem@8 @capacitor/share@8
-mkdir www && cp -r ../index.html ../style.css ../app.js ../manifest.webmanifest ../sw.js ../icons www/
+mkdir www && cp -r ../index.html ../style.css ../app.js ../sounds.js ../manifest.webmanifest ../sw.js ../icons www/
 cp ../android-build/capacitor.config.json .
 npx cap add android
+node ../android-build/make-sounds.js android/app/src/main/res/raw   # fabrique les sonneries
 echo "sdk.dir=$ANDROID_HOME" > android/local.properties
 npx cap sync android
 cd android && ./gradlew assembleDebug

@@ -3,7 +3,7 @@
    Tout est stocké sur l'appareil (localStorage). Aucun serveur, aucune clé. */
 
 const KEY = 'montemps.v1';
-const VERSION = '2.3';
+const VERSION = '2.4';
 const PHASE_NAME = { work: 'Travail', short: 'Pause', long: 'Grande pause' };
 const CIRC = 2 * Math.PI * 90;
 const $ = (s) => document.querySelector(s);
@@ -23,7 +23,7 @@ const REMINDS = [[null, 'Non'], [0, 'À l’heure'], [5, '5 min avant'], [10, '1
 
 /* ---------- Données ---------- */
 const defaults = () => ({ name: '', onboarded: false, active: null, profiles: [], goal: 120,
-  notifEnd: true, remind: 5, daily: false, dailyTime: '08:00', permAsked: false, lastBackup: 0 });
+  notifEnd: true, remind: 5, sound: 'carillon', volume: 0.8, daily: false, dailyTime: '08:00', permAsked: false, lastBackup: 0 });
 let db = load();
 function load() {
   const base = { tasks: [], log: [], recur: [], timer: null, theme: 'auto', nid: 1000 };
@@ -164,12 +164,18 @@ function ask(title, text, yes, no, alt) {
 const cap = window.Capacitor;
 const native = !!(cap && cap.isNativePlatform && cap.isNativePlatform() && cap.nativePromise);
 const LN = native ? new Proxy({}, { get: (_, m) => (o) => cap.nativePromise('LocalNotifications', m, o || {}) }) : null;
-const CHANNEL = 'mon-temps';
-let channelDone = false;
+/* Android fixe le son d'une notification sur son « canal » : un canal par sonnerie. */
+function chanSpec() {
+  const s = S().sound;
+  if (s === 'silent') return { id: 'mt-silent', name: 'Minuteur (silencieux)', importance: 2, vibration: false };
+  if (s === 'phone' || !SOUNDS[s]) return { id: 'mon-temps', name: 'Minuteur et rappels', importance: 5, vibration: true };
+  return { id: 'mt-' + s, name: 'Minuteur — ' + SOUNDS[s].name, importance: 5, vibration: true, sound: 'mt_' + s + '.wav' };
+}
+const chanId = () => chanSpec().id;
+const madeChannels = new Set();
 async function ensureChannel() {
-  if (!LN || channelDone) return; channelDone = true;
-  try { await LN.createChannel({ id: CHANNEL, name: 'Minuteur et rappels', description: 'Fin des sessions et rappels de tâches',
-    importance: 5, visibility: 1, vibration: true, lights: true }); } catch (e) { /* tant pis */ }
+  const c = chanSpec(); if (!LN || madeChannels.has(c.id)) return; madeChannels.add(c.id);
+  try { await LN.createChannel(Object.assign({ description: 'Fin des sessions et rappels de tâches', visibility: 1, lights: true }, c)); } catch (e) { /* tant pis */ }
 }
 async function permState() {
   try {
@@ -208,19 +214,21 @@ function phaseTexts(t, ended) {            // textes de la notification de fin d
   }
   return ['Pause terminée ⏰', 'C’est reparti : ' + t.title];
 }
+let endNotif = false;                                   // vrai si Android va déjà sonner à la fin
 async function scheduleEnd() {
-  const t = db.timer;
+  const t = db.timer; endNotif = false;
   if (!LN || !t || t.status !== 'running' || !S().notifEnd) return;
   try {
     if (!(await permState() === 'granted')) return;
     await ensureChannel();
     const [title, body] = phaseTexts(t, t.phase);
     await LN.cancel({ notifications: [{ id: 1 }] });
-    await LN.schedule({ notifications: [{ id: 1, title, body, channelId: CHANNEL,
+    await LN.schedule({ notifications: [{ id: 1, title, body, channelId: chanId(),
       schedule: { at: new Date(t.endAt), allowWhileIdle: true } }] });
+    endNotif = true;
   } catch (e) { /* tant pis */ }
 }
-async function cancelEnd() { if (LN) try { await LN.cancel({ notifications: [{ id: 1 }] }); } catch (e) { /* rien */ } }
+async function cancelEnd() { endNotif = false; if (LN) try { await LN.cancel({ notifications: [{ id: 1 }] }); } catch (e) { /* rien */ } }
 
 let syncing = Promise.resolve();
 function syncReminders() { syncing = syncing.then(doSync).catch(() => {}); }
@@ -238,7 +246,7 @@ async function doSync() {
       if (!t.nid) t.nid = ++db.nid;
       const [h, m] = t.time.split(':').map(Number);
       const at = new Date(); at.setHours(h, m, 0, 0); at.setMinutes(at.getMinutes() - rm);
-      if (at.getTime() > Date.now() + 1000) list.push({ id: t.nid, channelId: CHANNEL,
+      if (at.getTime() > Date.now() + 1000) list.push({ id: t.nid, channelId: chanId(),
         title: '⏰ ' + t.title, body: rm ? 'Dans ' + rm + ' min (' + t.time + ')' : 'C’est l’heure ! (' + t.time + ')',
         schedule: { at, allowWhileIdle: true } });
     });
@@ -248,7 +256,7 @@ async function doSync() {
         const d = new Date(); d.setDate(d.getDate() + off);
         if (!r.days.includes(wdIndex(d))) continue;
         const [h, m] = r.time.split(':').map(Number); const at = new Date(d); at.setHours(h, m, 0, 0); at.setMinutes(at.getMinutes() - rm);
-        list.push({ id: r.nid + off, channelId: CHANNEL, title: '⏰ ' + r.title,
+        list.push({ id: r.nid + off, channelId: chanId(), title: '⏰ ' + r.title,
           body: rm ? 'Dans ' + rm + ' min (' + r.time + ')' : 'C’est l’heure ! (' + r.time + ')', schedule: { at, allowWhileIdle: true } });
       }
     });
@@ -256,7 +264,7 @@ async function doSync() {
   }
   if (S().daily) {
     const [h, m] = S().dailyTime.split(':').map(Number);
-    list.push({ id: 2, channelId: CHANNEL, title: 'Bonjour' + (S().name ? ' ' + S().name : '') + ' 👋',
+    list.push({ id: 2, channelId: chanId(), title: 'Bonjour' + (S().name ? ' ' + S().name : '') + ' 👋',
       body: 'Prépare ta journée : ajoute tes tâches du jour.', schedule: { on: { hour: h, minute: m }, allowWhileIdle: true } });
   }
   if (list.length) await LN.schedule({ notifications: list });
@@ -451,20 +459,21 @@ function audio() {
   return actx;
 }
 ['pointerdown', 'keydown'].forEach((ev) => addEventListener(ev, audio, { passive: true }));
-function chime() {
-  const c = audio();
-  if (c) {
-    [880, 1174.66, 1567.98, 1174.66, 880, 1174.66, 1567.98].forEach((f, i) => {
-      const t0 = c.currentTime + i * 0.28;
-      const o = c.createOscillator(), g = c.createGain();
-      o.type = 'sine'; o.frequency.value = f;
-      g.gain.setValueAtTime(0.0001, t0);
-      g.gain.exponentialRampToValueAtTime(0.4, t0 + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.5);
-      o.connect(g); g.connect(c.destination); o.start(t0); o.stop(t0 + 0.55);
-    });
-  }
-  if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 600]);
+function playSound(id) {
+  const spec = SOUNDS[id] || SOUNDS.carillon, c = audio(); if (!c) return;
+  spec.notes.forEach((n) => {
+    const t0 = c.currentTime + n.t, a = n.a || 0.02, pk = Math.max(0.0002, n.g * S().volume);
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = n.w || 'sine'; o.frequency.value = n.f;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(pk, t0 + a);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + n.d);
+    o.connect(g); g.connect(c.destination); o.start(t0); o.stop(t0 + n.d + 0.05);
+  });
+}
+function chime() {                                      // sonnerie de fin quand l'appli est ouverte
+  const s = S().sound;
+  if (s !== 'silent') { playSound(SOUNDS[s] ? s : 'carillon'); if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 600]); }
 }
 let wake = null;
 async function wakeLock(on) {
@@ -533,7 +542,7 @@ function completePhase() {
   const next = wasWork ? (t.cycle % 4 === 0 ? 'long' : 'short') : 'work';
   Object.assign(t, { phase: next, status: 'ready', total: t.durs[next], remaining: t.durs[next], endAt: 0 });
   save(); wakeLock(false); renderTimer(); renderStats(); renderGoal();
-  if (document.hidden) webNotify(ntitle, nbody); else chime();
+  if (document.hidden) webNotify(ntitle, nbody); else if (!endNotif) chime();   // Android sonne déjà s'il a une notification
   if (LN) setTimeout(() => { if (!document.hidden) LN.removeDeliveredNotifications({ notifications: [{ id: 1 }] }).catch(() => {}); }, 1500);
   let title, text, yes;
   const lg = Math.round(t.durs.long / 60000), sh = Math.round(t.durs.short / 60000), wk = Math.round(t.durs.work / 60000);
@@ -674,7 +683,9 @@ function cleanBackup(j) {
     .filter((r) => r.days.length);
   const log = d.log.filter((l) => l && +l.t > 0 && +l.sec > 0).map((l) => ({ t: +l.t, sec: Math.round(+l.sec), task: str(l.task, 80) }));
   const st = Object.assign(defaults(), d.settings, { profiles, name: str(d.settings.name, 24), onboarded: true,
-    goal: GOALS.includes(+d.settings.goal) ? +d.settings.goal : 120 });
+    goal: GOALS.includes(+d.settings.goal) ? +d.settings.goal : 120,
+    sound: SOUNDS[d.settings.sound] || ['phone', 'silent'].includes(d.settings.sound) ? d.settings.sound : 'carillon',
+    volume: Math.min(1, Math.max(0.2, +d.settings.volume || 0.8)) });
   return { tasks, log, recur, settings: st, theme: ['auto', 'light', 'dark'].includes(d.theme) ? d.theme : 'auto' };
 }
 async function restoreFrom(file) {
@@ -741,6 +752,27 @@ async function renderSettings() {
   const add = el('button', 'btn primary', '+ Nouveau profil'); add.onclick = () => openProfileForm(null);
   ps.append(row('', add)); box.append(ps);
 
+  box.append(el('h2', '', 'Sonnerie'));
+  const sn = el('div', 'set-sec'); const rows = [];
+  const choices = Object.keys(SOUNDS).map((k) => [k, SOUNDS[k].name, '']);
+  if (native) choices.push(['phone', 'Son par défaut du téléphone', 'Choisi par Android']);
+  choices.push(['silent', 'Silencieux', 'Notification sans son']);
+  choices.forEach(([id, name, sub]) => {
+    const b = el('button', 'snd' + (S().sound === id ? ' on' : '')); b.setAttribute('aria-pressed', S().sound === id);
+    const l = el('span', 'snd-l', name); if (sub) l.append(el('small', '', sub));
+    b.append(l, el('span', 'snd-ck', '✓')); rows.push([id, b]);
+    b.onclick = () => {
+      S().sound = id; save(); rows.forEach(([i, r]) => { r.classList.toggle('on', i === id); r.setAttribute('aria-pressed', i === id); });
+      if (SOUNDS[id]) playSound(id);
+      if (db.timer && db.timer.status === 'running') scheduleEnd();
+      syncReminders();
+    };
+    sn.append(b);
+  });
+  const vo = el('input'); vo.type = 'range'; vo.min = 20; vo.max = 100; vo.step = 10; vo.value = Math.round(S().volume * 100); vo.setAttribute('aria-label', 'Volume');
+  vo.onchange = () => { S().volume = +vo.value / 100; save(); if (SOUNDS[S().sound]) playSound(S().sound); };
+  sn.append(row('Volume de l’appli ouverte', vo, native ? 'Écran éteint : le volume « notifications » du téléphone s’applique' : 'Notification : réglée par ton navigateur'));
+  box.append(sn);
   box.append(el('h2', '', 'Notifications')); notifBlock(box, st);
   if (native) {
     const ex = el('div', 'set-sec'); const ok = exact;

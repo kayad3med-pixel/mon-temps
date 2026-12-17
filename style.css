@@ -208,3 +208,10 @@ dialog select{display:block;width:100%;margin-top:6px;min-height:56px;padding:0 
 .est-bar i.full{background:var(--short)}
 .est-total{margin:12px 4px 0;color:var(--muted);font-size:.9rem;text-align:center}
 .timer-est{text-align:center;margin:0 0 4px;color:var(--accent);font-weight:700}
+
+.snd{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:60px;text-align:left;font-weight:600;border-bottom:1px solid var(--line);padding:0}
+.snd-l small{display:block;font-weight:400;color:var(--muted);font-size:.82rem}
+.snd-ck{opacity:0;color:var(--short);font-size:1.4rem;padding-right:6px}
+.snd.on .snd-ck{opacity:1}
+.snd.on{color:var(--accent)}
+.set-row input[type=range]{max-width:46%;accent-color:var(--accent);padding:0;border:0;background:none;min-height:48px}
