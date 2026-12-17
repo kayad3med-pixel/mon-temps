@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mon Temps</title>
+<meta name="description" content="Tâches du jour et minuteur Pomodoro, hors connexion.">
+<meta name="theme-color" content="#f5f6fa" id="meta-theme">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <h1 id="screen-title">Aujourd’hui</h1>
+  <div class="topbar-actions">
+    <button id="btn-install" class="chip" hidden>Installer</button>
+    <button id="btn-theme" class="icon-btn" aria-label="Changer le thème"></button>
+  </div>
+</header>
+
+<main>
+  <!-- AUJOURD'HUI -->
+  <section id="view-today" class="view">
+    <p id="today-sub" class="sub"></p>
+    <ul id="task-list" class="tasks"></ul>
+    <p id="today-empty" class="empty" hidden>Aucune tâche pour aujourd’hui.<br>Touche le bouton <strong>+</strong> pour en ajouter une.</p>
+    <button id="btn-add" class="fab" aria-label="Ajouter une tâche">+</button>
+  </section>
+
+  <!-- MINUTEUR -->
+  <section id="view-timer" class="view" hidden>
+    <div id="timer-idle" class="idle">
+      <p class="empty">Aucun minuteur en cours.<br>Touche une tâche dans <strong>Aujourd’hui</strong>, ou lance une session libre.</p>
+      <button id="btn-free" class="btn primary big">Session libre</button>
+    </div>
+    <div id="timer-active" hidden>
+      <p id="phase-label" class="phase"></p>
+      <p id="timer-task" class="timer-task"></p>
+      <div class="ring-wrap">
+        <svg viewBox="0 0 200 200" class="ring" aria-hidden="true">
+          <circle cx="100" cy="100" r="90" class="ring-bg"/>
+          <circle cx="100" cy="100" r="90" class="ring-fg" id="ring-fg"/>
+        </svg>
+        <div class="ring-text">
+          <span id="time-left" role="timer" aria-live="off">25:00</span>
+          <span id="time-hint" class="hint"></span>
+        </div>
+      </div>
+      <div id="dots" class="dots" aria-label="Sessions"></div>
+      <div class="timer-buttons">
+        <button id="btn-main" class="btn primary big"></button>
+        <button id="btn-stop" class="btn danger big">Arrêter</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- BILAN -->
+  <section id="view-stats" class="view" hidden>
+    <div class="cards">
+      <div class="card"><span class="card-label">Aujourd’hui</span><strong id="stat-today">0 min</strong><span id="stat-today-n" class="hint"></span></div>
+      <div class="card"><span class="card-label">Cette semaine</span><strong id="stat-week">0 min</strong><span id="stat-week-n" class="hint"></span></div>
+    </div>
+    <h2>Les 7 jours de la semaine</h2>
+    <div id="chart" class="chart" role="img" aria-label="Temps de concentration par jour"></div>
+    <h2>Aujourd’hui par tâche</h2>
+    <ul id="stat-tasks" class="stat-tasks"></ul>
+  </section>
+</main>
+
+<nav class="tabbar" aria-label="Navigation">
+  <button data-view="today" class="tab active"><svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg><span>Aujourd’hui</span></button>
+  <button data-view="timer" class="tab"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></svg><span>Minuteur</span><i id="tab-dot" class="tab-dot" hidden></i></button>
+  <button data-view="stats" class="tab"><svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7"/></svg><span>Bilan</span></button>
+</nav>
+
+<!-- Formulaire tâche -->
+<dialog id="dlg-task">
+  <form method="dialog" id="form-task" autocomplete="off">
+    <h2 id="dlg-task-title">Nouvelle tâche</h2>
+    <label>Titre
+      <input id="f-title" type="text" maxlength="80" required placeholder="Ex. : Réviser le chapitre 3">
+    </label>
+    <label>Heure
+      <input id="f-time" type="time" required>
+    </label>
+    <div class="dlg-buttons">
+      <button type="button" class="btn" id="f-cancel">Annuler</button>
+      <button type="submit" class="btn primary">Enregistrer</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Message / confirmation -->
+<dialog id="dlg-msg">
+  <h2 id="msg-title"></h2>
+  <p id="msg-text"></p>
+  <div class="dlg-buttons">
+    <button class="btn" id="msg-no"></button>
+    <button class="btn primary" id="msg-yes"></button>
+  </div>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>
