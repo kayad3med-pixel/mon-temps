@@ -188,3 +188,8 @@ dialog input:focus{outline:none;border-color:var(--accent)}
 .ob-body .trio label{font-size:.8rem;color:var(--muted);font-weight:600}
 .ob-body .trio input{width:100%;min-height:52px;border-radius:14px;border:2px solid var(--line);background:var(--surface);color:var(--text);margin-top:4px;font-size:1.1rem}
 .set-row .hint{display:block}
+
+.nudge{display:flex;align-items:center;gap:10px;background:var(--surface2);border-radius:18px;padding:10px 10px 10px 16px;margin-bottom:14px;font-size:.95rem;font-weight:600}
+.nudge span{flex:1}
+.nudge .btn{min-height:44px;padding:0 14px;font-size:.9rem}
+.icon-x{width:40px;height:44px;color:var(--muted);font-size:1.1rem}

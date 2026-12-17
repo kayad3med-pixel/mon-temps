@@ -5,7 +5,7 @@ Prérequis : Node 20+, Java 21, Android SDK (platform 36, build-tools 35).
 ```bash
 mkdir mon-temps-apk && cd mon-temps-apk
 npm init -y
-npm i @capacitor/core@8 @capacitor/cli@8 @capacitor/android@8 @capacitor/local-notifications@8
+npm i @capacitor/core@8 @capacitor/cli@8 @capacitor/android@8 @capacitor/local-notifications@8 @capacitor/filesystem@8 @capacitor/share@8
 mkdir www && cp -r ../index.html ../style.css ../app.js ../manifest.webmanifest ../sw.js ../icons www/
 cp ../android-build/capacitor.config.json .
 npx cap add android

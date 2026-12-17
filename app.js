@@ -22,7 +22,7 @@ const REMINDS = [[null, 'Non'], [0, 'À l’heure'], [5, '5 min avant'], [10, '1
 
 /* ---------- Données ---------- */
 const defaults = () => ({ name: '', onboarded: false, active: null, profiles: [], goal: 120,
-  notifEnd: true, remind: 5, daily: false, dailyTime: '08:00', permAsked: false });
+  notifEnd: true, remind: 5, daily: false, dailyTime: '08:00', permAsked: false, lastBackup: 0 });
 let db = load();
 function load() {
   const base = { tasks: [], log: [], timer: null, theme: 'auto', nid: 1000 };
@@ -243,7 +243,13 @@ function streak() {
   let n = 0; while (days.has(dayKey(d))) { n++; d.setDate(d.getDate() - 1); }
   return n;
 }
+function backupNudge() {
+  const old = !S().lastBackup || Date.now() - S().lastBackup > 7 * 864e5;
+  const has = db.log.length >= 3 || db.tasks.length >= 3;
+  const b = $('#nudge'); b.hidden = !(old && has && S().onboarded && !S().nudgeOff);
+}
 function renderGoal() {
+  backupNudge();
   const sec = focusSec((l) => dayKey(l.t) === today());
   const goal = S().goal * 60, pct = Math.min(100, Math.round((sec / goal) * 100));
   $('#goal-text').textContent = '🎯 ' + dur(sec) + ' / ' + fmtGoal(S().goal);
@@ -525,6 +531,65 @@ function renderStats() {
   entries.forEach(([name, sec]) => { const li = el('li'); li.append(el('span', '', name), el('strong', '', dur(sec))); ul.append(li); });
 }
 
+/* ---------- Sauvegarde / restauration ----------
+   Un fichier .json que je garde où je veux (Drive, WhatsApp, e-mail…). Rien n'est envoyé automatiquement. */
+function backupJSON() {
+  return JSON.stringify({ app: 'mon-temps', format: 1, date: new Date().toISOString(),
+    data: { tasks: db.tasks, log: db.log, settings: db.settings, theme: db.theme } }, null, 1);
+}
+const NP = (plugin, method, opts) => cap.nativePromise(plugin, method, opts || {});
+async function doBackup() {
+  const json = backupJSON(), name = 'mon-temps-sauvegarde-' + today() + '.json';
+  try {
+    if (native) {
+      const f = await NP('Filesystem', 'writeFile', { path: name, data: json, directory: 'CACHE', encoding: 'utf8' });
+      await NP('Share', 'share', { title: 'Sauvegarde Mon Temps', dialogTitle: 'Enregistrer la sauvegarde', files: [f.uri] });
+    } else {
+      const file = new File([json], name, { type: 'application/json' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: 'Sauvegarde Mon Temps' });
+      else { const a = el('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+    }
+  } catch (e) {
+    if (e && /cancel|abort/i.test(String(e.message || e.name || e))) return;     // annulé par moi
+    await ask('Sauvegarde impossible', 'Essaie « Copier » pour coller la sauvegarde dans un message ou une note.', 'OK'); return;
+  }
+  S().lastBackup = Date.now(); save(); if (view === 'settings') renderSettings();
+}
+async function copyBackup() {
+  try { await navigator.clipboard.writeText(backupJSON()); S().lastBackup = Date.now(); save(); await ask('Copié ✓', 'La sauvegarde est dans le presse-papiers. Colle-la dans une note ou un message à toi-même.', 'OK'); if (view === 'settings') renderSettings(); }
+  catch (e) { await ask('Copie impossible', 'Utilise plutôt « Sauvegarder ».', 'OK'); }
+}
+function cleanBackup(j) {
+  const d = j && j.app === 'mon-temps' && j.data; if (!d || !Array.isArray(d.tasks) || !Array.isArray(d.log) || !d.settings || !Array.isArray(d.settings.profiles)) return null;
+  const str = (v, n) => String(v == null ? '' : v).slice(0, n);
+  const profiles = d.settings.profiles.filter((p) => p && p.id).map((p) => ({ id: str(p.id, 40), name: str(p.name, 24) || 'Profil', emoji: str(p.emoji, 4) || '✨',
+    work: clampN(p.work, 1, 180), short: clampN(p.short, 1, 60), long: clampN(p.long, 1, 90) }));
+  if (!profiles.length) return null;
+  const tasks = d.tasks.filter((t) => t && typeof t.title === 'string' && /^\d\d:\d\d$/.test(t.time || '') && /^\d{4}-\d\d-\d\d$/.test(t.date || ''))
+    .map((t) => ({ id: str(t.id, 40) || uid(), title: str(t.title, 80), time: t.time, done: !!t.done, date: t.date, created: +t.created || Date.now(), profile: str(t.profile, 40) }));
+  const log = d.log.filter((l) => l && +l.t > 0 && +l.sec > 0).map((l) => ({ t: +l.t, sec: Math.round(+l.sec), task: str(l.task, 80) }));
+  const st = Object.assign(defaults(), d.settings, { profiles, name: str(d.settings.name, 24), onboarded: true,
+    goal: GOALS.includes(+d.settings.goal) ? +d.settings.goal : 120 });
+  return { tasks, log, settings: st, theme: ['auto', 'light', 'dark'].includes(d.theme) ? d.theme : 'auto' };
+}
+async function restoreFrom(file) {
+  let c = null;
+  try { c = cleanBackup(JSON.parse(await file.text())); } catch (e) { /* fichier illisible */ }
+  if (!c) { await ask('Fichier non reconnu', 'Ce fichier n’est pas une sauvegarde Mon Temps.', 'OK'); return; }
+  if (!(await ask('Restaurer cette sauvegarde ?', c.tasks.length + ' tâche(s), ' + c.settings.profiles.length + ' profil(s), ' + c.log.length + ' session(s). Les données actuelles seront remplacées.', 'Restaurer', 'Annuler'))) return;
+  await cancelEnd();
+  if (LN) { try { const p = (await LN.getPending()).notifications || []; if (p.length) await LN.cancel({ notifications: p.map((n) => ({ id: n.id })) }); } catch (e) { /* rien */ } }
+  localStorage.setItem(KEY, JSON.stringify({ tasks: c.tasks, log: c.log, timer: null, theme: c.theme, nid: 1000, settings: c.settings }));
+  location.reload();
+}
+function backupAge() {
+  const t = S().lastBackup; if (!t) return 'Jamais sauvegardé';
+  const d = Math.floor((Date.now() - t) / 864e5); return 'Dernière sauvegarde : ' + (d === 0 ? 'aujourd’hui' : d === 1 ? 'hier' : 'il y a ' + d + ' jours');
+}
+
+$('#nudge-go').onclick = () => show('settings');
+$('#nudge-x').onclick = () => { S().nudgeOff = true; save(); backupNudge(); };
+
 /* ---------- Réglages ---------- */
 function notifBlock(box, st) {
   const sec = el('div', 'set-sec');
@@ -579,6 +644,15 @@ async function renderSettings() {
   }
 
   box.append(el('h2', '', 'Données'));
+  const bk = el('div', 'set-sec');
+  const bb = el('button', 'btn primary', 'Sauvegarder'); bb.onclick = doBackup;
+  bk.append(row('Sauvegarder mes données', bb, backupAge()));
+  const fi = el('input'); fi.type = 'file'; fi.accept = '.json,application/json'; fi.hidden = true; fi.id = 'restore-file';
+  fi.onchange = () => { if (fi.files[0]) restoreFrom(fi.files[0]); fi.value = ''; };
+  const rb = el('button', 'btn', 'Restaurer'); rb.onclick = () => fi.click();
+  bk.append(row('Restaurer une sauvegarde', rb, 'Choisis un fichier .json'), fi);
+  const cb = el('button', 'btn', 'Copier'); cb.onclick = copyBackup;
+  bk.append(row('Copier dans le presse-papiers', cb, 'Si le partage ne marche pas')); box.append(bk);
   const dd = el('div', 'set-sec'); const rs = el('button', 'btn danger', 'Tout effacer');
   rs.onclick = async () => {
     if (!(await ask('Tout effacer ?', 'Tâches, profils et bilan seront supprimés de ce téléphone. Impossible d’annuler.', 'Tout effacer', 'Annuler'))) return;
@@ -586,7 +660,7 @@ async function renderSettings() {
     localStorage.removeItem(KEY); location.reload();
   };
   dd.append(row('Effacer mes données', rs, 'Tout est stocké sur ce téléphone seulement')); box.append(dd);
-  box.append(el('p', 'sub', 'Mon Temps 2.0 · aucune donnée envoyée sur internet'));
+  box.append(el('p', 'sub', 'Mon Temps 2.1 · aucune donnée envoyée sur internet'));
 }
 
 /* ---------- Première ouverture (onboarding) ---------- */
