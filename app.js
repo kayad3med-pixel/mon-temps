@@ -25,11 +25,12 @@ const defaults = () => ({ name: '', onboarded: false, active: null, profiles: []
   notifEnd: true, remind: 5, daily: false, dailyTime: '08:00', permAsked: false, lastBackup: 0 });
 let db = load();
 function load() {
-  const base = { tasks: [], log: [], timer: null, theme: 'auto', nid: 1000 };
+  const base = { tasks: [], log: [], recur: [], timer: null, theme: 'auto', nid: 1000 };
   try {
     const s = JSON.parse(localStorage.getItem(KEY)) || {};
     const out = Object.assign(base, s);
     out.settings = Object.assign(defaults(), s.settings || {});
+    if (!Array.isArray(out.recur)) out.recur = [];
     return out;
   } catch (e) { base.settings = defaults(); return base; }
 }
@@ -39,6 +40,12 @@ const pad = (n) => String(n).padStart(2, '0');
 function dayKey(d) { d = d instanceof Date ? d : new Date(d); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
 const today = () => dayKey(new Date());
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const DAYN = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+const DAYL = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
+const DAYF = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
+const wdIndex = (d) => (d.getDay() + 6) % 7;                    // lundi = 0
+function repeatKind(days) { const k = days.join(); return k === '0,1,2,3,4,5,6' ? 'daily' : k === '0,1,2,3,4' ? 'weekdays' : 'custom'; }
+function repeatText(days) { const k = repeatKind(days); return k === 'daily' ? 'Tous les jours' : k === 'weekdays' ? 'Lun–Ven' : days.map((d) => DAYL[d]).join(', '); }
 const mkProfile = (name, emoji, w, s, l) => ({ id: uid(), name, emoji, work: w, short: s, long: l });
 const profById = (id) => S().profiles.find((p) => p.id === id) || S().profiles[0];
 const activeP = () => profById(S().active);
@@ -47,16 +54,28 @@ function ensureProfiles() {
   if (!S().profiles.length) S().profiles.push(mkProfile('Perso', '✨', 25, 5, 15));
   if (!S().profiles.some((p) => p.id === S().active)) S().active = S().profiles[0].id;
   db.tasks.forEach((t) => { if (!S().profiles.some((p) => p.id === t.profile)) t.profile = S().profiles[0].id; });
+  db.recur.forEach((r) => { if (!S().profiles.some((p) => p.id === r.profile)) r.profile = S().profiles[0].id; });
   if (db.timer && !db.timer.durs) db.timer.durs = { work: 25 * 60000, short: 5 * 60000, long: 15 * 60000 };   // minuteur de la v1
 }
 /* Tâches non faites des jours passés : reportées à aujourd'hui. Faites : supprimées. */
 function rollover() {
   const t = today(); let changed = false;
-  db.tasks = db.tasks.filter((x) => { if (x.date < t && x.done) { changed = true; return false; } return true; });
+  db.tasks = db.tasks.filter((x) => { if (x.date < t && (x.done || x.rid)) { changed = true; return false; } return true; });  // les répétées d'hier disparaissent
   db.tasks.forEach((x) => { if (x.date < t) { x.date = t; changed = true; } });
   const limit = Date.now() - 120 * 864e5;
   const n = db.log.length; db.log = db.log.filter((l) => l.t > limit);
-  if (changed || n !== db.log.length) save();
+  if (ensureRecurring() || changed || n !== db.log.length) save();
+}
+/* Crée la tâche du jour pour chaque série qui tombe aujourd'hui (une seule fois par jour). */
+function ensureRecurring() {
+  const t = today(), wd = wdIndex(new Date()); let ch = false;
+  db.recur.forEach((r) => {
+    if (r.last === t || !r.days.includes(wd)) return;
+    r.last = t; ch = true;
+    if (!db.tasks.some((x) => x.rid === r.id && x.date === t))
+      db.tasks.push({ id: uid(), title: r.title, time: r.time, done: false, date: t, created: Date.now(), profile: r.profile, nid: ++db.nid, rid: r.id });
+  });
+  return ch;
 }
 
 /* ---------- Petits outils d'interface ---------- */
@@ -116,13 +135,15 @@ function show(v) {
 document.querySelectorAll('.tab').forEach((t) => (t.onclick = () => show(t.dataset.view)));
 
 /* ---------- Boîtes de dialogue ---------- */
-function ask(title, text, yes, no) {
+function ask(title, text, yes, no, alt) {
   return new Promise((res) => {
     const d = $('#dlg-msg');
     $('#msg-title').textContent = title; $('#msg-text').textContent = text;
     $('#msg-yes').textContent = yes; const n = $('#msg-no'); n.textContent = no || ''; n.hidden = !no;
+    const a = $('#msg-alt'); a.textContent = alt || ''; a.hidden = !alt; $('#msg-btns').classList.toggle('col', !!alt);
     let out = false;
     $('#msg-yes').onclick = () => { out = true; d.close(); };
+    a.onclick = () => { out = 'alt'; d.close(); };
     n.onclick = () => d.close();
     d.onclose = () => res(out);
     if (!d.open) d.showModal();
@@ -213,6 +234,16 @@ async function doSync() {
         title: '⏰ ' + t.title, body: rm ? 'Dans ' + rm + ' min (' + t.time + ')' : 'C’est l’heure ! (' + t.time + ')',
         schedule: { at, allowWhileIdle: true } });
     });
+    db.recur.forEach((r) => {                       // jours à venir (les séries n'ont pas encore de tâche)
+      if (!r.nid) { r.nid = db.nid + 1; db.nid += 8; }
+      for (let off = 1; off <= 7; off++) {
+        const d = new Date(); d.setDate(d.getDate() + off);
+        if (!r.days.includes(wdIndex(d))) continue;
+        const [h, m] = r.time.split(':').map(Number); const at = new Date(d); at.setHours(h, m, 0, 0); at.setMinutes(at.getMinutes() - rm);
+        list.push({ id: r.nid + off, channelId: CHANNEL, title: '⏰ ' + r.title,
+          body: rm ? 'Dans ' + rm + ' min (' + r.time + ')' : 'C’est l’heure ! (' + r.time + ')', schedule: { at, allowWhileIdle: true } });
+      }
+    });
     save();
   }
   if (S().daily) {
@@ -279,15 +310,19 @@ function renderToday() {
     chk.onclick = () => { task.done = !task.done; save(); renderToday(); syncReminders(); };
     const main = el('button', 'task-main');
     main.setAttribute('aria-label', 'Lancer le minuteur : ' + task.title);
-    main.append(el('span', 'task-time', task.time), el('span', 'task-title', task.title));
+    const rr = task.rid && db.recur.find((x) => x.id === task.rid);
+    main.append(el('span', 'task-time', task.time + (task.rid ? ' · 🔁' + (rr ? ' ' + repeatText(rr.days) : '') : '')), el('span', 'task-title', task.title));
     main.onclick = () => startFromTask(task);
     const ed = el('button', 'mini'); ed.innerHTML = ICON.edit; ed.setAttribute('aria-label', 'Modifier');
     ed.onclick = () => openTaskForm(task);
     const del = el('button', 'mini del'); del.innerHTML = ICON.trash; del.setAttribute('aria-label', 'Supprimer');
     del.onclick = async () => {
-      if (await ask('Supprimer cette tâche ?', task.title, 'Supprimer', 'Annuler')) {
-        db.tasks = db.tasks.filter((x) => x.id !== task.id); save(); renderToday(); syncReminders();
-      }
+      const rec = task.rid && db.recur.some((x) => x.id === task.rid);
+      const r = rec ? await ask('Supprimer cette tâche répétée ?', task.title, 'Toute la série', 'Annuler', 'Seulement aujourd’hui')
+                    : await ask('Supprimer cette tâche ?', task.title, 'Supprimer', 'Annuler');
+      if (!r) return;
+      if (r === true && rec) db.recur = db.recur.filter((x) => x.id !== task.rid);
+      db.tasks = db.tasks.filter((x) => x.id !== task.id); save(); renderToday(); syncReminders();
     };
     li.append(chk, main, ed, del); ul.append(li);
   });
@@ -298,9 +333,24 @@ function renderToday() {
 }
 
 function nowTime() { const d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
-let editingId = null;
+let editingId = null, fDays = new Set();
+function drawDays() {
+  const box = $('#f-days'); box.textContent = '';
+  DAYN.forEach((n, i) => {
+    const b = el('button', 'dchip' + (fDays.has(i) ? ' on' : ''), n); b.type = 'button'; b.setAttribute('aria-label', DAYF[i]); b.setAttribute('aria-pressed', fDays.has(i));
+    b.onclick = () => { if (fDays.has(i)) fDays.delete(i); else fDays.add(i); drawDays(); };
+    box.append(b);
+  });
+}
+$('#f-repeat').onchange = () => {
+  const v = $('#f-repeat').value; $('#f-days').hidden = v !== 'custom';
+  if (v === 'custom') { if (!fDays.size) fDays.add(wdIndex(new Date())); drawDays(); }
+};
 function openTaskForm(task) {
   editingId = task ? task.id : null;
+  const r = task && task.rid && db.recur.find((x) => x.id === task.rid);
+  fDays = new Set(r ? r.days : []);
+  $('#f-repeat').value = r ? repeatKind(r.days) : 'none'; $('#f-repeat').onchange();
   $('#dlg-task-title').textContent = task ? 'Modifier la tâche' : 'Nouvelle tâche (' + activeP().emoji + ' ' + activeP().name + ')';
   $('#f-title').value = task ? task.title : '';
   $('#f-time').value = task ? task.time : nowTime();
@@ -309,18 +359,37 @@ function openTaskForm(task) {
 }
 $('#btn-add').onclick = () => openTaskForm(null);
 $('#f-cancel').onclick = () => $('#dlg-task').close();
-$('#form-task').onsubmit = (e) => {
+$('#form-task').onsubmit = async (e) => {
   e.preventDefault();
   const title = $('#f-title').value.trim(); const time = $('#f-time').value;
   if (!title || !time) return;
+  const kind = $('#f-repeat').value;
+  const days = kind === 'daily' ? [0, 1, 2, 3, 4, 5, 6] : kind === 'weekdays' ? [0, 1, 2, 3, 4] : kind === 'custom' ? [...fDays].sort() : [];
+  if (kind === 'custom' && !days.length) { await ask('Choisis au moins un jour', 'Touche les lettres pour choisir les jours de répétition.', 'OK'); return; }
+  let note = null;
   if (editingId) {
     const t = db.tasks.find((x) => x.id === editingId);
-    if (t) { t.title = title; t.time = time; if (db.timer && db.timer.taskId === t.id) db.timer.title = title; }
+    if (t) {
+      t.title = title; t.time = time; if (db.timer && db.timer.taskId === t.id) db.timer.title = title;
+      const r = t.rid && db.recur.find((x) => x.id === t.rid);
+      if (r && !days.length) { db.recur = db.recur.filter((x) => x !== r); delete t.rid; }       // répétition arrêtée
+      else if (r) Object.assign(r, { title, time, days });                                        // modifie toute la série
+      else if (days.length) { const nr = mkRecur(title, time, t.profile, days); t.rid = nr.id; nr.last = today(); }
+    }
+  } else if (days.length) {
+    const r = mkRecur(title, time, S().active, days);
+    if (days.includes(wdIndex(new Date()))) {
+      r.last = today(); db.tasks.push({ id: uid(), title, time, done: false, date: today(), created: Date.now(), profile: S().active, nid: ++db.nid, rid: r.id });
+    } else note = 'Première occurrence : ' + DAYF[days.find((d) => d > wdIndex(new Date())) ?? days[0]] + ' à ' + time + '.';
   } else {
     db.tasks.push({ id: uid(), title, time, done: false, date: today(), created: Date.now(), profile: S().active, nid: ++db.nid });
   }
   save(); $('#dlg-task').close(); renderToday(); syncReminders();
+  if (note) ask('Tâche répétée créée 🔁', note, 'OK');
 };
+function mkRecur(title, time, profile, days) {
+  const r = { id: uid(), title, time, profile, days, last: '', created: Date.now() }; db.recur.push(r); return r;
+}
 
 /* ---------- Profils ---------- */
 let editingProfile = null, pEmoji = EMOJIS[0];
@@ -535,7 +604,7 @@ function renderStats() {
    Un fichier .json que je garde où je veux (Drive, WhatsApp, e-mail…). Rien n'est envoyé automatiquement. */
 function backupJSON() {
   return JSON.stringify({ app: 'mon-temps', format: 1, date: new Date().toISOString(),
-    data: { tasks: db.tasks, log: db.log, settings: db.settings, theme: db.theme } }, null, 1);
+    data: { tasks: db.tasks, log: db.log, recur: db.recur, settings: db.settings, theme: db.theme } }, null, 1);
 }
 const NP = (plugin, method, opts) => cap.nativePromise(plugin, method, opts || {});
 async function doBackup() {
@@ -566,11 +635,14 @@ function cleanBackup(j) {
     work: clampN(p.work, 1, 180), short: clampN(p.short, 1, 60), long: clampN(p.long, 1, 90) }));
   if (!profiles.length) return null;
   const tasks = d.tasks.filter((t) => t && typeof t.title === 'string' && /^\d\d:\d\d$/.test(t.time || '') && /^\d{4}-\d\d-\d\d$/.test(t.date || ''))
-    .map((t) => ({ id: str(t.id, 40) || uid(), title: str(t.title, 80), time: t.time, done: !!t.done, date: t.date, created: +t.created || Date.now(), profile: str(t.profile, 40) }));
+    .map((t) => ({ id: str(t.id, 40) || uid(), title: str(t.title, 80), time: t.time, done: !!t.done, date: t.date, created: +t.created || Date.now(), profile: str(t.profile, 40), rid: t.rid ? str(t.rid, 40) : undefined }));
+  const recur = (Array.isArray(d.recur) ? d.recur : []).filter((r) => r && r.id && typeof r.title === 'string' && /^\d\d:\d\d$/.test(r.time || '') && Array.isArray(r.days))
+    .map((r) => ({ id: str(r.id, 40), title: str(r.title, 80), time: r.time, profile: str(r.profile, 40), days: [...new Set(r.days.map(Number).filter((n) => n >= 0 && n <= 6))].sort(), last: /^\d{4}-\d\d-\d\d$/.test(r.last || '') ? r.last : '', created: +r.created || Date.now() }))
+    .filter((r) => r.days.length);
   const log = d.log.filter((l) => l && +l.t > 0 && +l.sec > 0).map((l) => ({ t: +l.t, sec: Math.round(+l.sec), task: str(l.task, 80) }));
   const st = Object.assign(defaults(), d.settings, { profiles, name: str(d.settings.name, 24), onboarded: true,
     goal: GOALS.includes(+d.settings.goal) ? +d.settings.goal : 120 });
-  return { tasks, log, settings: st, theme: ['auto', 'light', 'dark'].includes(d.theme) ? d.theme : 'auto' };
+  return { tasks, log, recur, settings: st, theme: ['auto', 'light', 'dark'].includes(d.theme) ? d.theme : 'auto' };
 }
 async function restoreFrom(file) {
   let c = null;
@@ -579,7 +651,7 @@ async function restoreFrom(file) {
   if (!(await ask('Restaurer cette sauvegarde ?', c.tasks.length + ' tâche(s), ' + c.settings.profiles.length + ' profil(s), ' + c.log.length + ' session(s). Les données actuelles seront remplacées.', 'Restaurer', 'Annuler'))) return;
   await cancelEnd();
   if (LN) { try { const p = (await LN.getPending()).notifications || []; if (p.length) await LN.cancel({ notifications: p.map((n) => ({ id: n.id })) }); } catch (e) { /* rien */ } }
-  localStorage.setItem(KEY, JSON.stringify({ tasks: c.tasks, log: c.log, timer: null, theme: c.theme, nid: 1000, settings: c.settings }));
+  localStorage.setItem(KEY, JSON.stringify({ tasks: c.tasks, log: c.log, recur: c.recur, timer: null, theme: c.theme, nid: 1000, settings: c.settings }));
   location.reload();
 }
 function backupAge() {
@@ -626,7 +698,7 @@ async function renderSettings() {
       const del = el('button', 'mini del'); del.innerHTML = ICON.trash; del.setAttribute('aria-label', 'Supprimer ' + p.name);
       del.onclick = async () => {
         if (!(await ask('Supprimer le profil « ' + p.name + ' » ?', 'Ses tâches seront aussi supprimées.', 'Supprimer', 'Annuler'))) return;
-        db.tasks = db.tasks.filter((x) => x.profile !== p.id); S().profiles = S().profiles.filter((x) => x.id !== p.id);
+        db.tasks = db.tasks.filter((x) => x.profile !== p.id); db.recur = db.recur.filter((x) => x.profile !== p.id); S().profiles = S().profiles.filter((x) => x.id !== p.id);
         ensureProfiles(); save(); syncReminders(); renderSettings();
       };
       r.append(del);
@@ -660,7 +732,7 @@ async function renderSettings() {
     localStorage.removeItem(KEY); location.reload();
   };
   dd.append(row('Effacer mes données', rs, 'Tout est stocké sur ce téléphone seulement')); box.append(dd);
-  box.append(el('p', 'sub', 'Mon Temps 2.1 · aucune donnée envoyée sur internet'));
+  box.append(el('p', 'sub', 'Mon Temps 2.2 · aucune donnée envoyée sur internet'));
 }
 
 /* ---------- Première ouverture (onboarding) ---------- */

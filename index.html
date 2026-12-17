@@ -97,6 +97,15 @@
     <label>Heure
       <input id="f-time" type="time" required>
     </label>
+    <label>Répéter
+      <select id="f-repeat">
+        <option value="none">Jamais</option>
+        <option value="daily">Tous les jours</option>
+        <option value="weekdays">Du lundi au vendredi</option>
+        <option value="custom">Certains jours…</option>
+      </select>
+    </label>
+    <div id="f-days" class="daychips" hidden></div>
     <div class="dlg-buttons">
       <button type="button" class="btn" id="f-cancel">Annuler</button>
       <button type="submit" class="btn primary">Enregistrer</button>
@@ -129,8 +138,9 @@
 <dialog id="dlg-msg">
   <h2 id="msg-title"></h2>
   <p id="msg-text"></p>
-  <div class="dlg-buttons">
+  <div class="dlg-buttons" id="msg-btns">
     <button class="btn" id="msg-no"></button>
+    <button class="btn" id="msg-alt" hidden></button>
     <button class="btn primary" id="msg-yes"></button>
   </div>
 </dialog>

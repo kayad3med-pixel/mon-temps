@@ -193,3 +193,11 @@ dialog input:focus{outline:none;border-color:var(--accent)}
 .nudge span{flex:1}
 .nudge .btn{min-height:44px;padding:0 14px;font-size:.9rem}
 .icon-x{width:40px;height:44px;color:var(--muted);font-size:1.1rem}
+
+.daychips{display:flex;gap:6px;margin-top:12px;justify-content:space-between}
+.dchip{flex:1;min-width:0;height:48px;border-radius:14px;background:var(--bg);border:2px solid var(--line);font-weight:700;color:var(--muted)}
+.dchip.on{background:var(--accent);border-color:var(--accent);color:var(--accent-text)}
+dialog select{display:block;width:100%;margin-top:6px;min-height:56px;padding:0 12px;border-radius:16px;border:2px solid var(--line);background:var(--bg);font-size:1.05rem;color:var(--text)}
+.dlg-buttons.col{flex-direction:column}
+.dlg-buttons.col .btn{flex:none;width:100%}
+.dlg-buttons.col #msg-alt{order:0}.dlg-buttons.col #msg-yes{order:1}.dlg-buttons.col #msg-no{order:2}
