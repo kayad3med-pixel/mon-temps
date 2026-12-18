@@ -1,6 +1,6 @@
 {
   "appId": "fr.montemps.app",
-  "appName": "Mon Temps",
+  "appName": "Cadence",
   "webDir": "www",
   "android": { "backgroundColor": "#0e1020" },
   "plugins": { "LocalNotifications": { "smallIcon": "ic_stat_montemps", "iconColor": "#4f6bff" } }

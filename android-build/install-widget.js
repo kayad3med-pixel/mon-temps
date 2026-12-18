@@ -8,7 +8,7 @@ for (const f of ['layout/widget.xml', 'drawable/widget_bg.xml', 'drawable/widget
 // manifeste
 const mf = path.join(main, 'AndroidManifest.xml'); let m = fs.readFileSync(mf, 'utf8');
 if (!m.includes('MonTempsWidget')) {
-  m = m.replace('</application>', `        <receiver android:name=".MonTempsWidget" android:label="Mon Temps" android:exported="true">
+  m = m.replace('</application>', `        <receiver android:name=".MonTempsWidget" android:label="Cadence" android:exported="true">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info" />
         </receiver>

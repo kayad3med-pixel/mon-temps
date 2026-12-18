@@ -1,5 +1,5 @@
 'use strict';
-/* Sonneries de Mon Temps : synthétisées (aucun fichier audio dans la version web).
+/* Sonneries de Cadence : synthétisées (aucun fichier audio dans la version web).
    Chaque note : f = fréquence (Hz), t = départ (s), d = durée (s), g = volume 0-1, w = forme d'onde, a = attaque (s).
    Les mêmes définitions servent à fabriquer les fichiers .wav de l'application Android (android-build/make-sounds.js). */
 const SOUNDS = (() => {

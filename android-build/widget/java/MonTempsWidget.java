@@ -16,7 +16,7 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
-/** Widget « Mon Temps » : tâches du jour, objectif, minuteur. Les données viennent d'un instantané écrit par l'appli. */
+/** Widget « Cadence » : tâches du jour, objectif, minuteur. Les données viennent d'un instantané écrit par l'appli. */
 public class MonTempsWidget extends AppWidgetProvider {
     static final String PREFS = "montemps_widget";
     static final String KEY = "snapshot";
@@ -61,7 +61,7 @@ public class MonTempsWidget extends AppWidgetProvider {
         if (raw == null) {
             v.setTextViewText(R.id.w_goal, "");
             v.setProgressBar(R.id.w_bar, 100, 0, false);
-            showMsg(v, "Ouvre Mon Temps une première fois pour remplir ce widget.");
+            showMsg(v, "Ouvre Cadence une première fois pour remplir ce widget.");
             return v;
         }
         try {
@@ -99,7 +99,7 @@ public class MonTempsWidget extends AppWidgetProvider {
             if (stale) {
                 v.setTextViewText(R.id.w_goal, "🎯 0 min");
                 v.setProgressBar(R.id.w_bar, 100, 0, false);
-                if (t == null) showMsg(v, "Nouvelle journée : ouvre Mon Temps pour préparer tes tâches.");
+                if (t == null) showMsg(v, "Nouvelle journée : ouvre Cadence pour préparer tes tâches.");
                 return v;
             }
             String goal = o.optString("goalText");
@@ -121,7 +121,7 @@ public class MonTempsWidget extends AppWidgetProvider {
             if (more > 0) { v.setViewVisibility(R.id.w_more, View.VISIBLE); v.setTextViewText(R.id.w_more, "+ " + more + " autre" + (more > 1 ? "s" : "")); }
             if (n == 0 && t == null) showMsg(v, o.optInt("total") > 0 ? "Tout est fait aujourd’hui, bravo ! 🎉" : "Aucune tâche aujourd’hui. Touche pour en ajouter.");
         } catch (Exception e) {
-            showMsg(v, "Touche pour ouvrir Mon Temps.");
+            showMsg(v, "Touche pour ouvrir Cadence.");
         }
         return v;
     }

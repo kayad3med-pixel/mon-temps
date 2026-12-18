@@ -1,4 +1,4 @@
-# Mon Temps
+# Cadence
 
 Appli web mobile (PWA) en français : tâches du jour, profils, minuteur Pomodoro, bilan, notifications et rappels.
 Données stockées sur l'appareil (localStorage). Aucun serveur, aucun compte, aucune clé.

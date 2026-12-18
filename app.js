@@ -1,9 +1,9 @@
 'use strict';
-/* Mon Temps v2 — tâches, profils, Pomodoro, bilan, rappels.
+/* Cadence v2 — tâches, profils, Pomodoro, bilan, rappels.
    Tout est stocké sur l'appareil (localStorage). Aucun serveur, aucune clé. */
 
 const KEY = 'montemps.v1';
-const VERSION = '2.6';
+const VERSION = '2.7';
 const PHASE_NAME = { work: 'Travail', short: 'Pause', long: 'Grande pause' };
 const CIRC = 2 * Math.PI * 90;
 const $ = (s) => document.querySelector(s);
@@ -207,7 +207,7 @@ async function exactOk() {
 }
 async function askExact() {
   if (!LN || await exactOk()) return;
-  if (await ask('Sonnerie à l’heure pile', 'Pour que la notification arrive à la seconde près, même écran éteint, autorise « Alarmes et rappels » pour Mon Temps.', 'Ouvrir les réglages', 'Plus tard')) {
+  if (await ask('Sonnerie à l’heure pile', 'Pour que la notification arrive à la seconde près, même écran éteint, autorise « Alarmes et rappels » pour Cadence.', 'Ouvrir les réglages', 'Plus tard')) {
     try { await LN.changeExactNotificationSetting(); } catch (e) { /* rien */ }
   }
 }
@@ -583,7 +583,7 @@ function renderTimer() {
   const t = db.timer;
   $('#tab-dot').hidden = !(t && t.status === 'running');
   $('#timer-idle').hidden = !!t; $('#timer-active').hidden = !t;
-  if (!t) { document.title = 'Mon Temps'; return; }
+  if (!t) { document.title = 'Cadence'; return; }
   const rem = remaining(t);
   const cs = { work: 'var(--work)', short: 'var(--short)', long: 'var(--long)' }[t.phase];
   $('#timer-active').style.setProperty('--phase', cs);
@@ -599,7 +599,7 @@ function renderTimer() {
   [...dots.children].forEach((d, i) => d.classList.toggle('on', i < inCycle));
   $('#btn-main').textContent = t.status === 'running' ? 'Pause' : t.status === 'paused' ? 'Reprendre'
     : t.phase === 'work' ? 'Démarrer le travail' : 'Démarrer la pause';
-  document.title = t.status === 'running' ? fmt(rem) + ' · ' + PHASE_NAME[t.phase] : 'Mon Temps';
+  document.title = t.status === 'running' ? fmt(rem) + ' · ' + PHASE_NAME[t.phase] : 'Cadence';
   wakeLock(t.status === 'running');
 }
 function tick() {
@@ -795,10 +795,10 @@ async function doBackup() {
   try {
     if (native) {
       const f = await NP('Filesystem', 'writeFile', { path: name, data: json, directory: 'CACHE', encoding: 'utf8' });
-      await NP('Share', 'share', { title: 'Sauvegarde Mon Temps', dialogTitle: 'Enregistrer la sauvegarde', files: [f.uri] });
+      await NP('Share', 'share', { title: 'Sauvegarde Cadence', dialogTitle: 'Enregistrer la sauvegarde', files: [f.uri] });
     } else {
       const file = new File([json], name, { type: 'application/json' });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: 'Sauvegarde Mon Temps' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: 'Sauvegarde Cadence' });
       else { const a = el('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
     }
   } catch (e) {
@@ -836,7 +836,7 @@ function cleanBackup(j) {
 async function restoreFrom(file) {
   let c = null;
   try { c = cleanBackup(JSON.parse(await file.text())); } catch (e) { /* fichier illisible */ }
-  if (!c) { await ask('Fichier non reconnu', 'Ce fichier n’est pas une sauvegarde Mon Temps.', 'OK'); return; }
+  if (!c) { await ask('Fichier non reconnu', 'Ce fichier n’est pas une sauvegarde Cadence.', 'OK'); return; }
   if (!(await ask('Restaurer cette sauvegarde ?', c.tasks.length + ' tâche(s), ' + c.settings.profiles.length + ' profil(s), ' + c.log.length + ' session(s). Les données actuelles seront remplacées.', 'Restaurer', 'Annuler'))) return;
   await cancelEnd();
   if (LN) { try { const p = (await LN.getPending()).notifications || []; if (p.length) await LN.cancel({ notifications: p.map((n) => ({ id: n.id })) }); } catch (e) { /* rien */ } }
@@ -873,7 +873,7 @@ async function addWidget() {
   let r = { requested: false };
   try { r = await NP('MonTempsWidget', 'pin'); } catch (e) { /* ancienne version */ }
   pushWidget();
-  if (!r.requested) await ask('Ajouter le widget', 'Appuie longtemps sur un espace vide de ton écran d’accueil, touche « Widgets », cherche « Mon Temps » et glisse-le sur l’écran.', 'OK');
+  if (!r.requested) await ask('Ajouter le widget', 'Appuie longtemps sur un espace vide de ton écran d’accueil, touche « Widgets », cherche « Cadence » et glisse-le sur l’écran.', 'OK');
   else setTimeout(() => { if (view === 'settings') renderSettings(); }, 2500);
 }
 
@@ -956,7 +956,7 @@ async function renderSettings() {
     if (tok === rsTok) {
       box.append(el('h2', '', 'Écran d’accueil'));
       const wg = el('div', 'set-sec'); const wb = el('button', 'btn primary', wc ? 'Ajouter un autre' : 'Ajouter'); wb.onclick = addWidget;
-      wg.append(row('Widget Mon Temps', wb, wc ? '✓ ' + wc + ' widget' + (wc > 1 ? 's' : '') + ' sur ton écran d’accueil' : 'Tâches du jour, objectif et minuteur')); box.append(wg);
+      wg.append(row('Widget Cadence', wb, wc ? '✓ ' + wc + ' widget' + (wc > 1 ? 's' : '') + ' sur ton écran d’accueil' : 'Tâches du jour, objectif et minuteur')); box.append(wg);
     }
   }
   box.append(el('h2', '', 'Données'));
@@ -984,7 +984,7 @@ async function renderSettings() {
     };
     up.append(row('Charger la dernière version', ub, 'Recharge l’appli (tes données restent)')); box.append(up);
   }
-  box.append(el('p', 'sub', 'Mon Temps ' + VERSION + (native ? ' (application)' : ' (web)') + ' · aucune donnée envoyée sur internet'));
+  box.append(el('p', 'sub', 'Cadence ' + VERSION + (native ? ' (application)' : ' (web)') + ' · aucune donnée envoyée sur internet'));
 }
 
 /* ---------- Première ouverture (onboarding) ---------- */
@@ -997,7 +997,7 @@ function optBtn(on, html, sub, click) {
 }
 const OB_STEPS = [
   (box) => {
-    box.append(el('div', 'ob-hero', '⏱️'), el('h2', '', 'Bienvenue sur Mon Temps'),
+    box.append(el('div', 'ob-hero', '⏱️'), el('h2', '', 'Bienvenue sur Cadence'),
       el('p', '', 'Organise ta journée et reste concentré. Quelques questions et c’est prêt (30 secondes).'));
     const i = el('input'); i.type = 'text'; i.maxLength = 24; i.placeholder = 'Comment t’appelles-tu ?'; i.value = ob.name;
     i.oninput = () => (ob.name = i.value); i.setAttribute('aria-label', 'Ton prénom'); box.append(i);
