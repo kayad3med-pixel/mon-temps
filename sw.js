@@ -1,6 +1,6 @@
 /* Service worker : met l'appli en cache pour qu'elle marche hors connexion.
    Tous les chemins sont relatifs : fonctionne sur https://nom.github.io/depot/ */
-const CACHE = 'mon-temps-v6';
+const CACHE = 'mon-temps-v7';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'sounds.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png'];
 

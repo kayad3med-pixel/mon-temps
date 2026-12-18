@@ -29,6 +29,7 @@
       <div class="goal-bar"><i id="goal-fill"></i></div>
     </div>
     <div id="nudge" class="nudge" hidden><span>💾 Pense à sauvegarder tes données.</span><button id="nudge-go" class="btn primary">Sauvegarder</button><button id="nudge-x" class="icon-x" aria-label="Masquer">✕</button></div>
+    <button id="rem-today" class="remline" hidden></button>
     <div id="chips" class="chips" role="tablist" aria-label="Profils"></div>
     <ul id="task-list" class="tasks"></ul>
     <p id="est-total" class="est-total" hidden></p>
@@ -78,6 +79,18 @@
     <ul id="stat-tasks" class="stat-tasks"></ul>
   </section>
 
+  <!-- RAPPELS -->
+  <section id="view-reminders" class="view" hidden>
+    <p class="sub">Écris ce que tu ne veux pas oublier, je te le rappelle.</p>
+    <div class="rem-add">
+      <input id="rem-text" type="text" maxlength="120" placeholder="Ex. : Appeler Karim" aria-label="Texte du rappel" autocomplete="off">
+      <p class="hint rem-hint">Puis touche quand te le rappeler :</p>
+      <div id="rem-quick" class="chips"></div>
+    </div>
+    <div id="rem-list"></div>
+    <p id="rem-empty" class="empty" hidden>Aucun rappel pour l’instant.<br>Écris-en un ci-dessus 👆</p>
+  </section>
+
   <!-- RÉGLAGES -->
   <section id="view-settings" class="view" hidden></section>
 </main>
@@ -85,6 +98,7 @@
 <nav class="tabbar" aria-label="Navigation">
   <button data-view="today" class="tab active"><svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg><span>Aujourd’hui</span></button>
   <button data-view="timer" class="tab"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></svg><span>Minuteur</span><i id="tab-dot" class="tab-dot" hidden></i></button>
+  <button data-view="reminders" class="tab"><svg viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4l2-2zM10 21h4"/></svg><span>Rappels</span><i id="rem-dot" class="tab-dot late" hidden></i></button>
   <button data-view="stats" class="tab"><svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7"/></svg><span>Bilan</span></button>
   <button data-view="settings" class="tab"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span>Réglages</span></button>
 </nav>
@@ -117,6 +131,34 @@
     </div>
   </form>
 </dialog>
+
+<!-- Rappel -->
+<dialog id="dlg-rem">
+  <form method="dialog" id="form-rem" autocomplete="off">
+    <h2 id="dlg-rem-title">Nouveau rappel</h2>
+    <label>Rappel
+      <input id="r-text" type="text" maxlength="120" required placeholder="Ex. : Appeler Karim">
+    </label>
+    <div class="duo">
+      <label>Date<input id="r-date" type="date" required></label>
+      <label>Heure<input id="r-time" type="time" required></label>
+    </div>
+    <label>Répéter
+      <select id="r-repeat">
+        <option value="none">Une seule fois</option>
+        <option value="daily">Tous les jours</option>
+        <option value="weekly">Chaque semaine</option>
+        <option value="monthly">Chaque mois</option>
+      </select>
+    </label>
+    <div class="dlg-buttons">
+      <button type="button" class="btn" id="r-cancel">Annuler</button>
+      <button type="submit" class="btn primary">Enregistrer</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" class="toast" role="status" hidden></div>
 
 <!-- Profil -->
 <dialog id="dlg-profile">

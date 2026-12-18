@@ -3,7 +3,7 @@
    Tout est stocké sur l'appareil (localStorage). Aucun serveur, aucune clé. */
 
 const KEY = 'montemps.v1';
-const VERSION = '2.5';
+const VERSION = '2.6';
 const PHASE_NAME = { work: 'Travail', short: 'Pause', long: 'Grande pause' };
 const CIRC = 2 * Math.PI * 90;
 const $ = (s) => document.querySelector(s);
@@ -26,12 +26,13 @@ const defaults = () => ({ name: '', onboarded: false, active: null, profiles: []
   notifEnd: true, remind: 5, sound: 'carillon', volume: 0.8, daily: false, dailyTime: '08:00', permAsked: false, lastBackup: 0 });
 let db = load();
 function load() {
-  const base = { tasks: [], log: [], recur: [], timer: null, theme: 'auto', nid: 1000 };
+  const base = { tasks: [], log: [], recur: [], reminders: [], timer: null, theme: 'auto', nid: 1000 };
   try {
     const s = JSON.parse(localStorage.getItem(KEY)) || {};
     const out = Object.assign(base, s);
     out.settings = Object.assign(defaults(), s.settings || {});
     if (!Array.isArray(out.recur)) out.recur = [];
+    if (!Array.isArray(out.reminders)) out.reminders = [];
     return out;
   } catch (e) { base.settings = defaults(); return base; }
 }
@@ -88,6 +89,7 @@ function ensureRecurring() {
 /* ---------- Petits outils d'interface ---------- */
 const ICON = {
   check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  snooze: '<svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M5 3L2 6M19 3l3 3"/></svg>',
   edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>',
   trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
 };
@@ -127,7 +129,7 @@ $('#btn-theme').onclick = () => {
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 
 /* ---------- Navigation ---------- */
-const TITLES = { today: 'Aujourd’hui', timer: 'Minuteur', stats: 'Bilan', settings: 'Réglages' };
+const TITLES = { today: 'Aujourd’hui', timer: 'Minuteur', reminders: 'Rappels', stats: 'Bilan', settings: 'Réglages' };
 let view = 'today';
 function show(v) {
   view = v;
@@ -136,7 +138,9 @@ function show(v) {
   $('#screen-title').textContent = TITLES[v];
   if (v === 'today') renderToday();
   if (v === 'stats') renderStats();
+  if (v === 'reminders') renderReminders();
   if (v === 'settings') renderSettings();
+  renderRemBadge();
   renderTimer();
   $('main').scrollTop = 0;
 }
@@ -232,12 +236,15 @@ async function cancelEnd() { endNotif = false; if (LN) try { await LN.cancel({ n
 
 let syncing = Promise.resolve();
 function syncReminders() { syncing = syncing.then(doSync).catch(() => {}); }
+let notifGranted = false;
 async function doSync() {
   if (!LN) return;
+  notifGranted = false;
   const pend = (await LN.getPending()).notifications || [];
   const old = pend.filter((n) => n.id >= 1000 || n.id === 2).map((n) => ({ id: n.id }));
   if (old.length) await LN.cancel({ notifications: old });
   if (!S().onboarded || (await permState()) !== 'granted') return;
+  notifGranted = true;
   await ensureChannel();
   const list = [];
   const rm = S().remind;
@@ -262,6 +269,15 @@ async function doSync() {
     });
     save();
   }
+  db.reminders.filter((r) => !r.done).forEach((r) => {            // rappels écrits à la main
+    if (!r.nid) r.nid = ++db.nid;
+    const at = r.repeat === 'none' ? r.at : r.at > Date.now() ? r.at : nextOcc(r);
+    if (at <= Date.now() + 1000) return;
+    const sc = { at: new Date(at), allowWhileIdle: true };
+    if (r.repeat !== 'none') sc.every = { daily: 'day', weekly: 'week', monthly: 'month' }[r.repeat];
+    list.push({ id: r.nid, channelId: chanId(), title: '🔔 ' + r.text, body: 'Rappel · ' + whenText(at), schedule: sc });
+  });
+  save();
   if (S().daily) {
     const [h, m] = S().dailyTime.split(':').map(Number);
     list.push({ id: 2, channelId: chanId(), title: 'Bonjour' + (S().name ? ' ' + S().name : '') + ' 👋',
@@ -314,7 +330,7 @@ function renderChips() {
   const add = el('button', 'pchip add', '+ Profil'); add.onclick = () => openProfileForm(null); box.append(add);
 }
 function renderToday() {
-  const t = today();
+  const t = today(); renderRemBadge();
   renderChips(); renderGoal();
   const list = db.tasks.filter((x) => x.date === t && x.profile === S().active)
     .sort((a, b) => a.time.localeCompare(b.time) || a.created - b.created);
@@ -641,11 +657,137 @@ function renderStats() {
   entries.forEach(([name, sec]) => { const li = el('li'); li.append(el('span', '', name), el('strong', '', dur(sec))); ul.append(li); });
 }
 
+/* ---------- Rappels (notes qui me rappellent) ---------- */
+const REP = { none: 'Une seule fois', daily: 'Tous les jours', weekly: 'Chaque semaine', monthly: 'Chaque mois' };
+function whenText(ts) {
+  const d = new Date(ts), n = new Date(), tm = new Date(n); tm.setDate(tm.getDate() + 1);
+  const t = pad(d.getHours()) + ':' + pad(d.getMinutes()), k = dayKey(d);
+  if (k === dayKey(n)) return 'Aujourd’hui ' + t;
+  if (k === dayKey(tm)) return 'Demain ' + t;
+  return d.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }) + ' ' + t;
+}
+function nextOcc(r) {                              // prochaine occurrence à venir d'un rappel répété
+  const d = new Date(r.at), day = d.getDate(); let guard = 0;
+  do {
+    if (r.repeat === 'daily') d.setDate(d.getDate() + 1);
+    else if (r.repeat === 'weekly') d.setDate(d.getDate() + 7);
+    else { d.setDate(1); d.setMonth(d.getMonth() + 1); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); }
+  } while (d.getTime() <= Date.now() && ++guard < 2000);
+  return d.getTime();
+}
+function quickAt(kind) {
+  const d = new Date();
+  if (kind === '10m') d.setMinutes(d.getMinutes() + 10);
+  else if (kind === '1h') d.setHours(d.getHours() + 1);
+  else if (kind === 'evening') { d.setHours(20, 0, 0, 0); if (d.getTime() <= Date.now() + 60000) d.setDate(d.getDate() + 1); }
+  else { d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); }
+  if (kind === '10m' || kind === '1h') d.setSeconds(0, 0); return Math.max(d.getTime(), Date.now() + 5000);
+}
+let toastT = null;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 2600); }
+function createRem(text, at, repeat) {
+  db.reminders.push({ id: uid(), text, at, repeat: repeat || 'none', done: false, fired: false, nid: ++db.nid, created: Date.now() });
+  save(); renderReminders(); renderRemBadge();
+  toast('🔔 Rappel : ' + whenText(at));
+  ensureNotifPerms(true).then(() => syncReminders());
+}
+function renderQuick() {
+  const box = $('#rem-quick'); if (box.children.length) return;
+  [['10m', 'Dans 10 min'], ['1h', 'Dans 1 h'], ['evening', 'Ce soir 20 h'], ['tomorrow', 'Demain 9 h'], ['pick', '📅 Choisir…']].forEach(([k, label]) => {
+    const b = el('button', 'pchip' + (k === 'pick' ? ' add' : ''), label); b.type = 'button';
+    b.onclick = () => {
+      const inp = $('#rem-text'), text = inp.value.trim();
+      if (k === 'pick') { openRemForm(null, text); return; }
+      if (!text) { inp.classList.add('err'); inp.focus(); setTimeout(() => inp.classList.remove('err'), 900); toast('Écris d’abord ton rappel 👆'); return; }
+      createRem(text, quickAt(k)); inp.value = '';
+    };
+    box.append(b);
+  });
+}
+function remItem(r) {
+  const late = !r.done && r.at <= Date.now();
+  const li = el('li', 'task rem' + (r.done ? ' done' : '') + (late ? ' late' : ''));
+  const chk = el('button', 'check'); chk.setAttribute('aria-label', r.done ? 'Remettre' : 'Fait'); chk.innerHTML = '<span>' + ICON.check + '</span>';
+  chk.onclick = () => completeRem(r);
+  const main = el('button', 'task-main'); main.setAttribute('aria-label', 'Modifier le rappel : ' + r.text);
+  main.append(el('span', 'task-time', (late ? '⚠️ ' : '') + whenText(r.at) + (r.repeat !== 'none' ? ' · 🔁 ' + REP[r.repeat] : '')), el('span', 'task-title', r.text));
+  main.onclick = () => openRemForm(r);
+  li.append(chk, main);
+  if (late) { const sn = el('button', 'mini'); sn.innerHTML = ICON.snooze; sn.setAttribute('aria-label', 'Reporter de 10 minutes'); sn.onclick = () => snoozeRem(r); li.append(sn); }
+  const del = el('button', 'mini del'); del.innerHTML = ICON.trash; del.setAttribute('aria-label', 'Supprimer');
+  del.onclick = async () => { if (await ask('Supprimer ce rappel ?', r.text, 'Supprimer', 'Annuler')) { db.reminders = db.reminders.filter((x) => x.id !== r.id); save(); renderReminders(); renderRemBadge(); syncReminders(); } };
+  li.append(del); return li;
+}
+function completeRem(r) {
+  if (r.done) { r.done = false; r.fired = r.at <= Date.now(); }
+  else if (r.repeat !== 'none') { r.at = nextOcc(r); r.fired = false; toast('Prochain rappel : ' + whenText(r.at)); }
+  else { r.done = true; r.doneAt = Date.now(); }
+  save(); renderReminders(); renderRemBadge(); syncReminders();
+}
+function snoozeRem(r) { r.at = Date.now() + 10 * 60000; r.fired = false; save(); renderReminders(); renderRemBadge(); syncReminders(); toast('Reporté à ' + whenText(r.at)); }
+function renderReminders() {
+  renderQuick();
+  const n = Date.now(), tk = today(), tm = new Date(); tm.setDate(tm.getDate() + 1); const tmk = dayKey(tm);
+  const act = db.reminders.filter((r) => !r.done).sort((a, b) => a.at - b.at);
+  const groups = [['En retard', act.filter((r) => r.at <= n)], ['Aujourd’hui', act.filter((r) => r.at > n && dayKey(r.at) === tk)],
+    ['Demain', act.filter((r) => r.at > n && dayKey(r.at) === tmk)], ['Plus tard', act.filter((r) => r.at > n && dayKey(r.at) > tmk)],
+    ['Terminés', db.reminders.filter((r) => r.done).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0)).slice(0, 5)]];
+  const box = $('#rem-list'); box.textContent = '';
+  groups.forEach(([name, list]) => {
+    if (!list.length) return;
+    const h = el('h2', name === 'En retard' ? 'late-h' : '', name); const ul = el('ul', 'tasks'); list.forEach((r) => ul.append(remItem(r))); box.append(h, ul);
+  });
+  $('#rem-empty').hidden = db.reminders.length > 0;
+}
+function renderRemBadge() {
+  const n = Date.now(), late = db.reminders.filter((r) => !r.done && r.at <= n).length;
+  $('#rem-dot').hidden = !late;
+  const tk = today(), todo = db.reminders.filter((r) => !r.done && (r.at <= n || dayKey(r.at) === tk));
+  const b = $('#rem-today'); b.hidden = !todo.length;
+  if (todo.length) b.textContent = '🔔 ' + todo.length + ' rappel' + (todo.length > 1 ? 's' : '') + ' aujourd’hui' + (late ? ' · ' + late + ' en retard' : '');
+  b.classList.toggle('late', !!late);
+}
+$('#rem-today').onclick = () => show('reminders');
+$('#rem-text').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#rem-quick').children[0].click(); } };
+let editingRem = null;
+function toDateTime(ts) { const d = new Date(ts); return [dayKey(d), pad(d.getHours()) + ':' + pad(d.getMinutes())]; }
+function openRemForm(r, text) {
+  editingRem = r ? r.id : null;
+  $('#dlg-rem-title').textContent = r ? 'Modifier le rappel' : 'Nouveau rappel';
+  const [dd, tt] = toDateTime(r ? r.at : quickAt('1h'));
+  $('#r-text').value = r ? r.text : (text || ''); $('#r-date').value = dd; $('#r-time').value = tt; $('#r-repeat').value = r ? r.repeat : 'none';
+  $('#dlg-rem').showModal(); setTimeout(() => $('#r-text').focus(), 50);
+}
+$('#r-cancel').onclick = () => $('#dlg-rem').close();
+$('#form-rem').onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $('#r-text').value.trim(), at = new Date($('#r-date').value + 'T' + $('#r-time').value).getTime(), repeat = $('#r-repeat').value;
+  if (!text || isNaN(at)) return;
+  if (at <= Date.now()) { await ask('Heure déjà passée', 'Choisis une date et une heure à venir.', 'OK'); return; }
+  if (editingRem) { const r = db.reminders.find((x) => x.id === editingRem); if (r) Object.assign(r, { text, at, repeat, done: false, fired: false }); save(); renderReminders(); renderRemBadge(); syncReminders(); }
+  else { createRem(text, at, repeat); $('#rem-text').value = ''; }
+  $('#dlg-rem').close();
+};
+/* Au moment du rappel : message + sonnerie si l'appli est ouverte, notification sinon. */
+function checkReminders() {
+  const n = Date.now(), due = db.reminders.filter((r) => !r.done && !r.fired && r.at <= n);
+  if (!due.length) return;
+  if (!document.hidden && $('#dlg-msg').open) return;                      // un autre message est affiché : on réessaie
+  due.forEach((r) => (r.fired = true)); save(); renderRemBadge(); if (view === 'reminders') renderReminders();
+  const first = due[0], more = due.length > 1 ? ' (+ ' + (due.length - 1) + ' autre' + (due.length > 2 ? 's' : '') + ')' : '';
+  if (document.hidden) { webNotify('🔔 Rappel', first.text); return; }
+  if (!(LN && notifGranted)) chime();                                      // sinon Android sonne déjà
+  ask('🔔 Rappel', first.text + more, 'Fait ✓', 'Plus tard', 'Reporter de 10 min').then((r) => {
+    if (r === true) completeRem(first); else if (r === 'alt') snoozeRem(first);
+  });
+}
+setInterval(checkReminders, 1000);
+
 /* ---------- Sauvegarde / restauration ----------
    Un fichier .json que je garde où je veux (Drive, WhatsApp, e-mail…). Rien n'est envoyé automatiquement. */
 function backupJSON() {
   return JSON.stringify({ app: 'mon-temps', format: 1, date: new Date().toISOString(),
-    data: { tasks: db.tasks, log: db.log, recur: db.recur, settings: db.settings, theme: db.theme } }, null, 1);
+    data: { tasks: db.tasks, log: db.log, recur: db.recur, reminders: db.reminders, settings: db.settings, theme: db.theme } }, null, 1);
 }
 const NP = (plugin, method, opts) => cap.nativePromise(plugin, method, opts || {});
 async function doBackup() {
@@ -681,12 +823,15 @@ function cleanBackup(j) {
   const recur = (Array.isArray(d.recur) ? d.recur : []).filter((r) => r && r.id && typeof r.title === 'string' && /^\d\d:\d\d$/.test(r.time || '') && Array.isArray(r.days))
     .map((r) => ({ id: str(r.id, 40), title: str(r.title, 80), time: r.time, profile: str(r.profile, 40), days: [...new Set(r.days.map(Number).filter((n) => n >= 0 && n <= 6))].sort(), est: clampN(r.est || 0, 0, 8), last: /^\d{4}-\d\d-\d\d$/.test(r.last || '') ? r.last : '', created: +r.created || Date.now() }))
     .filter((r) => r.days.length);
+  const reminders = (Array.isArray(d.reminders) ? d.reminders : []).filter((r) => r && typeof r.text === 'string' && +r.at > 0)
+    .map((r) => ({ id: str(r.id, 40) || uid(), text: str(r.text, 120), at: +r.at, repeat: ['none', 'daily', 'weekly', 'monthly'].includes(r.repeat) ? r.repeat : 'none',
+      done: !!r.done, doneAt: +r.doneAt || 0, fired: !!r.fired, nid: 0, created: +r.created || Date.now() }));
   const log = d.log.filter((l) => l && +l.t > 0 && +l.sec > 0).map((l) => ({ t: +l.t, sec: Math.round(+l.sec), task: str(l.task, 80) }));
   const st = Object.assign(defaults(), d.settings, { profiles, name: str(d.settings.name, 24), onboarded: true,
     goal: GOALS.includes(+d.settings.goal) ? +d.settings.goal : 120,
     sound: SOUNDS[d.settings.sound] || ['phone', 'silent'].includes(d.settings.sound) ? d.settings.sound : 'carillon',
     volume: Math.min(1, Math.max(0.2, +d.settings.volume || 0.8)) });
-  return { tasks, log, recur, settings: st, theme: ['auto', 'light', 'dark'].includes(d.theme) ? d.theme : 'auto' };
+  return { tasks, log, recur, reminders, settings: st, theme: ['auto', 'light', 'dark'].includes(d.theme) ? d.theme : 'auto' };
 }
 async function restoreFrom(file) {
   let c = null;
@@ -695,7 +840,7 @@ async function restoreFrom(file) {
   if (!(await ask('Restaurer cette sauvegarde ?', c.tasks.length + ' tâche(s), ' + c.settings.profiles.length + ' profil(s), ' + c.log.length + ' session(s). Les données actuelles seront remplacées.', 'Restaurer', 'Annuler'))) return;
   await cancelEnd();
   if (LN) { try { const p = (await LN.getPending()).notifications || []; if (p.length) await LN.cancel({ notifications: p.map((n) => ({ id: n.id })) }); } catch (e) { /* rien */ } }
-  localStorage.setItem(KEY, JSON.stringify({ tasks: c.tasks, log: c.log, recur: c.recur, timer: null, theme: c.theme, nid: 1000, settings: c.settings }));
+  localStorage.setItem(KEY, JSON.stringify({ tasks: c.tasks, log: c.log, recur: c.recur, reminders: c.reminders, timer: null, theme: c.theme, nid: 1000, settings: c.settings }));
   location.reload();
 }
 function backupAge() {
