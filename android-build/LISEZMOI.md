@@ -10,6 +10,7 @@ mkdir www && cp -r ../index.html ../style.css ../app.js ../sounds.js ../manifest
 cp ../android-build/capacitor.config.json .
 npx cap add android
 node ../android-build/make-sounds.js android/app/src/main/res/raw   # fabrique les sonneries
+node ../android-build/install-widget.js android   # widget de l'écran d'accueil
 echo "sdk.dir=$ANDROID_HOME" > android/local.properties
 npx cap sync android
 cd android && ./gradlew assembleDebug

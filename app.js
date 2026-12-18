@@ -3,7 +3,7 @@
    Tout est stocké sur l'appareil (localStorage). Aucun serveur, aucune clé. */
 
 const KEY = 'montemps.v1';
-const VERSION = '2.4';
+const VERSION = '2.5';
 const PHASE_NAME = { work: 'Travail', short: 'Pause', long: 'Grande pause' };
 const CIRC = 2 * Math.PI * 90;
 const $ = (s) => document.querySelector(s);
@@ -35,7 +35,7 @@ function load() {
     return out;
   } catch (e) { base.settings = defaults(); return base; }
 }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { /* stockage plein */ } }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { /* stockage plein */ } pushWidget(); }
 const S = () => db.settings;
 const pad = (n) => String(n).padStart(2, '0');
 function dayKey(d) { d = d instanceof Date ? d : new Date(d); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
@@ -706,6 +706,32 @@ function backupAge() {
 $('#nudge-go').onclick = () => show('settings');
 $('#nudge-x').onclick = () => { S().nudgeOff = true; save(); backupNudge(); };
 
+/* ---------- Widget de l'écran d'accueil (application Android) ----------
+   L'appli envoie un petit instantané (tâches, objectif, minuteur) au widget natif, qui l'affiche. */
+function widgetSnapshot() {
+  const t = db.timer, d = today();
+  const list = db.tasks.filter((x) => x.date === d && !x.done).sort((a, b) => a.time.localeCompare(b.time) || a.created - b.created);
+  const sec = focusSec((l) => dayKey(l.t) === d), goal = S().goal;
+  return { date: d, goalText: '🎯 ' + dur(sec) + ' / ' + fmtGoal(goal), goalPct: Math.min(100, Math.round(sec / (goal * 60) * 100)), streak: streak(),
+    total: db.tasks.filter((x) => x.date === d).length,
+    tasks: list.slice(0, 4).map((x) => ({ time: x.time, title: x.title, est: x.est || 0, sess: x.sess || 0 })), more: Math.max(0, list.length - 4),
+    timer: t ? { phase: PHASE_NAME[t.phase], title: t.title, status: t.status, endAt: t.endAt || 0, remaining: remaining(t) } : null };
+}
+let widgetTimer = null;
+function pushWidget() {
+  if (!native || !S().onboarded) return;
+  clearTimeout(widgetTimer);
+  widgetTimer = setTimeout(() => { try { NP('MonTempsWidget', 'update', { json: JSON.stringify(widgetSnapshot()) }).catch(() => {}); } catch (e) { /* rien */ } }, document.hidden ? 0 : 400);
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) pushWidget(); });
+async function addWidget() {
+  let r = { requested: false };
+  try { r = await NP('MonTempsWidget', 'pin'); } catch (e) { /* ancienne version */ }
+  pushWidget();
+  if (!r.requested) await ask('Ajouter le widget', 'Appuie longtemps sur un espace vide de ton écran d’accueil, touche « Widgets », cherche « Mon Temps » et glisse-le sur l’écran.', 'OK');
+  else setTimeout(() => { if (view === 'settings') renderSettings(); }, 2500);
+}
+
 /* ---------- Réglages ---------- */
 function notifBlock(box, st) {
   const sec = el('div', 'set-sec');
@@ -780,6 +806,14 @@ async function renderSettings() {
     ex.append(row('Alarmes précises', b, 'Pour sonner à la seconde près écran éteint')); box.append(ex);
   }
 
+  if (native) {
+    let wc = 0; try { wc = (await NP('MonTempsWidget', 'status')).count || 0; } catch (e) { /* rien */ }
+    if (tok === rsTok) {
+      box.append(el('h2', '', 'Écran d’accueil'));
+      const wg = el('div', 'set-sec'); const wb = el('button', 'btn primary', wc ? 'Ajouter un autre' : 'Ajouter'); wb.onclick = addWidget;
+      wg.append(row('Widget Mon Temps', wb, wc ? '✓ ' + wc + ' widget' + (wc > 1 ? 's' : '') + ' sur ton écran d’accueil' : 'Tâches du jour, objectif et minuteur')); box.append(wg);
+    }
+  }
   box.append(el('h2', '', 'Données'));
   const bk = el('div', 'set-sec');
   const bb = el('button', 'btn primary', 'Sauvegarder'); bb.onclick = doBackup;
@@ -894,7 +928,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
 let lastDay = today();
 function dayCheck() { if (today() !== lastDay) { lastDay = today(); rollover(); syncReminders(); show(view); } }
 setInterval(dayCheck, 30000);
-ensureProfiles(); rollover(); applyTheme(); show('today');
+ensureProfiles(); rollover(); applyTheme(); show('today'); pushWidget();
 if (!S().onboarded) { $('#onboard').hidden = false; renderOb(); }
 else syncReminders();
 if (db.timer && db.timer.status === 'running') { tick(); if (db.timer) show('timer'); }
